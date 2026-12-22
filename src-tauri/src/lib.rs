@@ -1,0 +1,660 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+struct AppRuntime {
+    child: Arc<Mutex<Option<Child>>>,
+    allow_exit: Arc<AtomicBool>,
+    tray_hint_shown: Arc<AtomicBool>,
+    http: reqwest::Client,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SteamSearchItem {
+    app_id: u32,
+    name: String,
+    tiny_image: String,
+    header_image: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AsfStatusInfo {
+    folder: String,
+    exe_path: String,
+    installed: bool,
+    config_dir: String,
+    global_config_exists: bool,
+    bot_configs: Vec<String>,
+    process_running: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AsfApiResult {
+    ok: bool,
+    status: u16,
+    body: String,
+}
+
+fn data_dir() -> Result<PathBuf, String> {
+    let base = dirs::config_dir()
+        .or_else(dirs::data_local_dir)
+        .ok_or_else(|| "Could not find your Windows app data folder.".to_string())?;
+    let dir = base.join("TimeTurner");
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create app folder: {e}"))?;
+    Ok(dir)
+}
+
+fn default_asf_dir() -> Result<PathBuf, String> {
+    let dir = data_dir()?.join("asf");
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create ArchiSteamFarm folder: {e}"))?;
+    Ok(dir)
+}
+
+fn asf_exe_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "ArchiSteamFarm.exe"
+    } else {
+        "ArchiSteamFarm"
+    }
+}
+
+fn resolve_asf_dir(custom_path: Option<String>) -> Result<PathBuf, String> {
+    if let Some(p) = custom_path {
+        let trimmed = p.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+    default_asf_dir()
+}
+
+fn kill_managed_child(child_arc: &Arc<Mutex<Option<Child>>>) {
+    if let Ok(mut guard) = child_arc.lock() {
+        if let Some(mut proc) = guard.take() {
+            let _ = proc.kill();
+            let _ = proc.wait();
+        }
+    }
+}
+
+fn is_child_alive(child_arc: &Arc<Mutex<Option<Child>>>) -> bool {
+    if let Ok(mut guard) = child_arc.lock() {
+        if let Some(proc) = guard.as_mut() {
+            match proc.try_wait() {
+                Ok(None) => return true,
+                _ => {
+                    *guard = None;
+                    return false;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn get_app_data_dir() -> Result<String, String> {
+    Ok(data_dir()?.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn load_json_store(name: String) -> Result<Option<String>, String> {
+    let safe = sanitize_store_name(&name)?;
+    let path = data_dir()?.join(format!("{safe}.json"));
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content =
+        fs::read_to_string(&path).map_err(|e| format!("Could not read saved {safe} data: {e}"))?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn save_json_store(name: String, content: String) -> Result<(), String> {
+    let safe = sanitize_store_name(&name)?;
+    let path = data_dir()?.join(format!("{safe}.json"));
+    fs::write(&path, content).map_err(|e| format!("Could not save {safe} data: {e}"))?;
+    Ok(())
+}
+
+fn sanitize_store_name(name: &str) -> Result<String, String> {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.is_empty() {
+        return Err("Invalid storage name.".to_string());
+    }
+    Ok(cleaned)
+}
+
+#[tauri::command]
+fn detect_asf(
+    custom_path: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AsfStatusInfo, String> {
+    let dir = resolve_asf_dir(custom_path)?;
+    let exe = dir.join(asf_exe_name());
+    let config_dir = dir.join("config");
+    let global_config_exists = config_dir.join("ASF.json").exists();
+    let mut bot_configs = Vec::new();
+
+    if config_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&config_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("json") {
+                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                        if !stem.eq_ignore_ascii_case("ASF")
+                            && !stem.eq_ignore_ascii_case("example")
+                        {
+                            bot_configs.push(stem.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bot_configs.sort();
+
+    Ok(AsfStatusInfo {
+        folder: dir.to_string_lossy().to_string(),
+        exe_path: exe.to_string_lossy().to_string(),
+        installed: exe.exists(),
+        config_dir: config_dir.to_string_lossy().to_string(),
+        global_config_exists,
+        bot_configs,
+        process_running: is_child_alive(&runtime.child),
+    })
+}
+
+#[tauri::command]
+async fn download_asf(
+    custom_path: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<String, String> {
+    let target_dir = resolve_asf_dir(custom_path)?;
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Could not prepare ArchiSteamFarm folder: {e}"))?;
+
+    let release: Value = runtime
+        .http
+        .get("https://api.github.com/repos/JustArchiNET/ArchiSteamFarm/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub to check the latest ArchiSteamFarm: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Could not read release info from GitHub: {e}"))?;
+
+    let tag = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("latest")
+        .to_string();
+
+    let assets = release
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "GitHub release did not list downloadable files.".to_string())?;
+
+    let asset_name = if cfg!(target_os = "windows") {
+        if cfg!(target_arch = "aarch64") {
+            "ASF-win-arm64.zip"
+        } else {
+            "ASF-win-x64.zip"
+        }
+    } else {
+        "ASF-linux-x64.zip"
+    };
+
+    let download_url = assets
+        .iter()
+        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset_name))
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| format!("Could not find {asset_name} in ArchiSteamFarm {tag}."))?
+        .to_string();
+
+    let bytes = runtime
+        .http
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Could not read downloaded file: {e}"))?;
+
+    let target_clone = target_dir.clone();
+    tokio::task::spawn_blocking(move || extract_zip(&bytes, &target_clone))
+        .await
+        .map_err(|e| format!("Extraction task failed: {e}"))??;
+
+    Ok(format!(
+        "Installed ArchiSteamFarm {tag} into {}",
+        target_dir.to_string_lossy()
+    ))
+}
+
+fn extract_zip(bytes: &[u8], target_dir: &Path) -> Result<(), String> {
+    let reader = Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|e| format!("Could not open downloaded zip: {e}"))?;
+
+    for i in 0..archive.len() {
+        let mut file = archive
+            .by_index(i)
+            .map_err(|e| format!("Could not read zip entry: {e}"))?;
+        let outpath = match file.enclosed_name() {
+            Some(path) => target_dir.join(path),
+            None => continue,
+        };
+
+        if file.is_dir() {
+            fs::create_dir_all(&outpath)
+                .map_err(|e| format!("Could not create folder inside ASF dir: {e}"))?;
+        } else {
+            if let Some(parent) = outpath.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create parent folder: {e}"))?;
+            }
+            let mut outfile = fs::File::create(&outpath)
+                .map_err(|e| format!("Could not write {}: {e}", outpath.display()))?;
+            std::io::copy(&mut file, &mut outfile)
+                .map_err(|e| format!("Could not extract {}: {e}", outpath.display()))?;
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn start_asf(custom_path: Option<String>, runtime: State<'_, AppRuntime>) -> Result<String, String> {
+    if is_child_alive(&runtime.child) {
+        return Ok("ArchiSteamFarm is already running.".to_string());
+    }
+
+    let dir = resolve_asf_dir(custom_path)?;
+    let exe = dir.join(asf_exe_name());
+    if !exe.exists() {
+        return Err(format!(
+            "ArchiSteamFarm was not found at {}. Download it first or choose your existing folder.",
+            exe.display()
+        ));
+    }
+
+    fs::create_dir_all(dir.join("config"))
+        .map_err(|e| format!("Could not create config folder: {e}"))?;
+
+    let mut cmd = Command::new(&exe);
+    cmd.current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not start ArchiSteamFarm: {e}"))?;
+
+    if let Ok(mut guard) = runtime.child.lock() {
+        *guard = Some(child);
+    }
+
+    Ok("ArchiSteamFarm started quietly in the background.".to_string())
+}
+
+#[tauri::command]
+async fn stop_asf(port: u16, ipc_password: Option<String>, runtime: State<'_, AppRuntime>) -> Result<(), String> {
+    let url = format!("http://127.0.0.1:{port}/Api/ASF/Exit");
+    let mut req = runtime.http.post(&url).timeout(Duration::from_secs(3));
+    if let Some(pw) = ipc_password.filter(|s| !s.is_empty()) {
+        req = req.header("Authentication", pw);
+    }
+    let _ = req.send().await;
+
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    kill_managed_child(&runtime.child);
+    Ok(())
+}
+
+#[tauri::command]
+fn write_asf_config_file(
+    custom_path: Option<String>,
+    file_name: String,
+    json_content: String,
+) -> Result<String, String> {
+    let dir = resolve_asf_dir(custom_path)?;
+    let config_dir = dir.join("config");
+    fs::create_dir_all(&config_dir)
+        .map_err(|e| format!("Could not create ASF config folder: {e}"))?;
+
+    let cleaned = Path::new(&file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid settings file name.".to_string())?;
+    if !cleaned.ends_with(".json") {
+        return Err("Settings file must end with .json.".to_string());
+    }
+
+    // Validate JSON before saving
+    serde_json::from_str::<Value>(&json_content)
+        .map_err(|e| format!("The settings file has a formatting error: {e}"))?;
+
+    let dest = config_dir.join(cleaned);
+    fs::write(&dest, json_content)
+        .map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn read_asf_config_file(
+    custom_path: Option<String>,
+    file_name: String,
+) -> Result<Option<String>, String> {
+    let dir = resolve_asf_dir(custom_path)?;
+    let cleaned = Path::new(&file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid settings file name.".to_string())?;
+    let path = dir.join("config").join(cleaned);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn read_external_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| format!("Could not open file: {e}"))
+}
+
+#[tauri::command]
+fn write_external_file(path: String, content: String) -> Result<(), String> {
+    fs::write(&path, content).map_err(|e| format!("Could not save file: {e}"))
+}
+
+#[tauri::command]
+async fn asf_request(
+    port: u16,
+    method: String,
+    path: String,
+    body: Option<String>,
+    ipc_password: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<AsfApiResult, String> {
+    let normalized = if path.starts_with('/') {
+        path
+    } else {
+        format!("/{path}")
+    };
+    let url = format!("http://127.0.0.1:{port}{normalized}");
+
+    let mut builder = match method.to_uppercase().as_str() {
+        "POST" => runtime.http.post(&url),
+        "DELETE" => runtime.http.delete(&url),
+        "PUT" => runtime.http.put(&url),
+        _ => runtime.http.get(&url),
+    };
+
+    builder = builder.timeout(Duration::from_secs(6));
+
+    if let Some(pw) = ipc_password.filter(|s| !s.is_empty()) {
+        builder = builder.header("Authentication", pw);
+    }
+
+    if let Some(payload) = body {
+        builder = builder
+            .header("Content-Type", "application/json")
+            .body(payload);
+    }
+
+    let response = builder
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach ArchiSteamFarm on port {port}: {e}"))?;
+
+    let status = response.status().as_u16();
+    let ok = response.status().is_success();
+    let text = response
+        .text()
+        .await
+        .unwrap_or_else(|_| json!({"Success": false, "Message": "Empty response"}).to_string());
+
+    Ok(AsfApiResult {
+        ok,
+        status,
+        body: text,
+    })
+}
+
+#[tauri::command]
+async fn search_steam_games(
+    query: String,
+    runtime: State<'_, AppRuntime>,
+) -> Result<Vec<SteamSearchItem>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let resp: Value = runtime
+        .http
+        .get("https://store.steampowered.com/api/storesearch/")
+        .query(&[("term", trimmed), ("l", "english"), ("cc", "US")])
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| format!("Could not search Steam right now: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Could not read Steam search results: {e}"))?;
+
+    let items = resp
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut out = Vec::new();
+    for item in items.into_iter().take(15) {
+        let app_id = item.get("id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        if app_id == 0 {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Unknown Game")
+            .to_string();
+        let tiny_image = item
+            .get("tiny_image")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let header_image = format!(
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg"
+        );
+        out.push(SteamSearchItem {
+            app_id,
+            name,
+            tiny_image,
+            header_image,
+        });
+    }
+
+    Ok(out)
+}
+
+#[tauri::command]
+fn show_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    let _ = app.notification().builder().title(&title).body(&body).show();
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle, runtime: State<'_, AppRuntime>) {
+    runtime.allow_exit.store(true, Ordering::SeqCst);
+    kill_managed_child(&runtime.child);
+    app.exit(0);
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open_item = MenuItem::with_id(app, "open", "Open Time Turner", true, None::<&str>)?;
+    let resume_item = MenuItem::with_id(app, "resume", "Start / Resume", true, None::<&str>)?;
+    let pause_item = MenuItem::with_id(app, "pause", "Pause all games", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit_item =
+        MenuItem::with_id(app, "quit", "Quit Time Turner completely", true, None::<&str>)?;
+
+    let menu = Menu::with_items(app, &[&open_item, &resume_item, &pause_item, &sep, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("Time Turner")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            "resume" => {
+                let _ = app.emit("tray-action", "resume");
+            }
+            "pause" => {
+                let _ = app.emit("tray-action", "pause");
+            }
+            "quit" => {
+                if let Some(state) = app.try_state::<AppRuntime>() {
+                    state.allow_exit.store(true, Ordering::SeqCst);
+                    kill_managed_child(&state.child);
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let http = reqwest::Client::builder()
+        .user_agent("TimeTurner/1.0 (https://github.com/jmguardianx-dev/Time-Turner)")
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    let child = Arc::new(Mutex::new(None));
+    let allow_exit = Arc::new(AtomicBool::new(false));
+    let tray_hint_shown = Arc::new(AtomicBool::new(false));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppRuntime {
+            child: child.clone(),
+            allow_exit: allow_exit.clone(),
+            tray_hint_shown: tray_hint_shown.clone(),
+            http,
+        })
+        .setup(|app| {
+            setup_tray(app.handle())?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let should_exit = app
+                    .try_state::<AppRuntime>()
+                    .map(|s| s.allow_exit.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+
+                if !should_exit {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    if let Some(state) = app.try_state::<AppRuntime>() {
+                        if !state.tray_hint_shown.swap(true, Ordering::SeqCst) {
+                            let _ = app
+                                .notification()
+                                .builder()
+                                .title("Time Turner is still running")
+                                .body("Minimized near your Windows clock. Right-click the hourglass icon anytime to reopen or quit.")
+                                .show();
+                        }
+                    }
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_data_dir,
+            load_json_store,
+            save_json_store,
+            detect_asf,
+            download_asf,
+            start_asf,
+            stop_asf,
+            write_asf_config_file,
+            read_asf_config_file,
+            read_external_file,
+            write_external_file,
+            asf_request,
+            search_steam_games,
+            show_notification,
+            quit_app,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Time Turner");
+}

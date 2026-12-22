@@ -1,0 +1,546 @@
+import { useState, useEffect, FormEvent } from 'react';
+import QRCode from 'qrcode';
+import {
+  FolderOpen,
+  Download,
+  Play,
+  Square,
+  FileUp,
+  FileCheck2,
+  Smartphone,
+  ShieldCheck,
+  Code2,
+  Loader2,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import { AppSettings, AsfBotSnapshot, AsfFolderInfo } from '../types';
+import {
+  applyImportedBotJson,
+  applyImportedGlobalJson,
+  buildBotConfigObject,
+  buildGlobalConfigObject,
+} from '../lib/defaults';
+import {
+  isTauriEnv,
+  pickAndReadJson,
+  pickFolder,
+} from '../lib/bridge';
+import { RuleToggle } from './Toggle';
+
+interface AccountSetupPageProps {
+  settings: AppSettings;
+  asfInfo: AsfFolderInfo | null;
+  bot: AsfBotSnapshot | null;
+  connected: boolean;
+  onChange: (next: AppSettings) => void;
+  onRefreshFolder: () => void;
+  onDownloadAsf: () => Promise<void>;
+  onGenerateAndSaveJson: () => Promise<void>;
+  onStartAsf: () => Promise<void>;
+  onStopAsf: () => Promise<void>;
+  onSendAuthInput: (type: number, value: string) => Promise<void>;
+  onNotify: (msg: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
+  onSwitchToTechnical: () => void;
+}
+
+const INPUT_LABELS: Record<number, { title: string; hint: string; placeholder: string; isCode?: boolean }> = {
+  1: {
+    title: 'Steam username required',
+    hint: 'Enter the Steam login name for your account.',
+    placeholder: 'Your Steam login name',
+  },
+  2: {
+    title: 'Steam password required',
+    hint: 'Your password is sent directly to ArchiSteamFarm on your own computer.',
+    placeholder: 'Your Steam password',
+  },
+  3: {
+    title: 'Email Steam Guard code required',
+    hint: 'Check your email inbox for the 5-character code from Steam.',
+    placeholder: '5-character code',
+    isCode: true,
+  },
+  4: {
+    title: 'Steam Family View PIN required',
+    hint: 'Enter your 4-digit Family View PIN.',
+    placeholder: '4-digit PIN',
+    isCode: true,
+  },
+  5: {
+    title: 'Phone Steam Guard code required',
+    hint: 'Open the Steam app on your phone, tap Steam Guard, and enter the 5-character code shown.',
+    placeholder: 'e.g. A7K9P',
+    isCode: true,
+  },
+  6: {
+    title: 'Encryption key required',
+    hint: 'Enter the ArchiSteamFarm encryption key you configured earlier.',
+    placeholder: 'Encryption key',
+  },
+  7: {
+    title: 'Approve sign-in on your phone',
+    hint: 'Open the Steam mobile app on your phone and tap Approve on the sign-in notification. This screen clears automatically once approved.',
+    placeholder: '',
+  },
+  8: {
+    title: 'Scan QR code with your Steam mobile app',
+    hint: 'Open the Steam app on your phone → Steam Guard → scan the code below to sign in securely without typing your password.',
+    placeholder: '',
+  },
+};
+
+export function AccountSetupPage({
+  settings,
+  asfInfo,
+  bot,
+  connected,
+  onChange,
+  onRefreshFolder,
+  onDownloadAsf,
+  onGenerateAndSaveJson,
+  onStartAsf,
+  onStopAsf,
+  onSendAuthInput,
+  onNotify,
+  onSwitchToTechnical,
+}: AccountSetupPageProps) {
+  const [downloading, setDownloading] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [authValue, setAuthValue] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  const { account } = settings;
+  const requiredInput = bot?.RequiredInput ?? 0;
+  const authInfo = INPUT_LABELS[requiredInput];
+
+  useEffect(() => {
+    let cancelled = false;
+    if (requiredInput === 8 && bot?.QrChallengeURL) {
+      QRCode.toDataURL(bot.QrChallengeURL, {
+        width: 196,
+        margin: 1,
+        color: { dark: '#111317', light: '#FFFFFF' },
+      })
+        .then((url) => {
+          if (!cancelled) setQrDataUrl(url);
+        })
+        .catch(() => {
+          if (!cancelled) setQrDataUrl('');
+        });
+    } else {
+      setQrDataUrl('');
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [requiredInput, bot?.QrChallengeURL]);
+
+  const handleChooseFolder = async () => {
+    const folder = await pickFolder();
+    if (!folder) return;
+    onChange({ ...settings, account: { ...account, asfFolder: folder } });
+    onNotify('ArchiSteamFarm folder updated.', 'success');
+    setTimeout(onRefreshFolder, 150);
+  };
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      await onDownloadAsf();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleImportJson = async () => {
+    const picked = await pickAndReadJson();
+    if (!picked) return;
+    try {
+      const parsed = JSON.parse(picked.content);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        onNotify('That file does not look like an ArchiSteamFarm JSON settings file.', 'error');
+        return;
+      }
+
+      const lower = picked.name.toLowerCase();
+      if (lower === 'asf.json' || 'AutoRestart' in parsed || 'IPC' in parsed || 'FarmingDelay' in parsed) {
+        const next = applyImportedGlobalJson(settings, parsed as Record<string, unknown>);
+        onChange(next);
+        onNotify(`Imported global settings from ${picked.name}.`, 'success');
+      } else {
+        const botName = picked.name.replace(/\.json$/i, '');
+        const next = applyImportedBotJson(settings, parsed as Record<string, unknown>, botName);
+        onChange(next);
+        onNotify(`Imported account settings from ${picked.name}.`, 'success');
+      }
+    } catch {
+      onNotify('Could not read that JSON file — please check that it is valid JSON.', 'error');
+    }
+  };
+
+  const handleSubmitAuth = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!authValue.trim()) return;
+    setBusyAction(true);
+    try {
+      await onSendAuthInput(requiredInput, authValue.trim());
+      setAuthValue('');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const globalJsonPreview = buildGlobalConfigObject(settings);
+  const botJsonPreview = buildBotConfigObject(settings);
+  const desktopMode = isTauriEnv();
+
+  return (
+    <div className="page-wrap">
+      {requiredInput !== 0 && authInfo && (
+        <section className="panel" style={{ borderColor: 'rgba(208, 162, 76, 0.5)' }}>
+          <div className="panel-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Smartphone size={20} style={{ color: 'var(--warn)' }} />
+              <div>
+                <h2 className="panel-title">{authInfo.title}</h2>
+                <p className="panel-desc">{authInfo.hint}</p>
+              </div>
+            </div>
+            <span className="status-pill warn">Action needed</span>
+          </div>
+
+          {requiredInput === 8 && qrDataUrl ? (
+            <div className="qr-card">
+              <div className="qr-frame">
+                <img src={qrDataUrl} alt="Steam Guard QR code" width={176} height={176} />
+              </div>
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <div style={{ fontWeight: 600, marginBottom: 6 }}>
+                  Scan with the Steam app on your phone
+                </div>
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+                  Once you confirm on your phone, Time Turner connects automatically — no password typing needed.
+                </p>
+              </div>
+            </div>
+          ) : requiredInput === 7 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)', padding: '6px 0' }}>
+              Waiting for confirmation from your Steam mobile app…
+            </div>
+          ) : (
+            <form onSubmit={handleSubmitAuth} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type={requiredInput === 2 ? 'password' : 'text'}
+                className="input tabular"
+                style={{
+                  maxWidth: 280,
+                  letterSpacing: authInfo.isCode ? '0.14em' : undefined,
+                  textTransform: authInfo.isCode ? 'uppercase' : undefined,
+                }}
+                placeholder={authInfo.placeholder}
+                value={authValue}
+                onChange={(e) => setAuthValue(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="btn btn-primary" disabled={busyAction || !authValue.trim()}>
+                {busyAction ? 'Sending…' : 'Submit to Steam'}
+              </button>
+            </form>
+          )}
+        </section>
+      )}
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">1. ArchiSteamFarm engine</h2>
+            <p className="panel-desc">
+              Time Turner runs the official ArchiSteamFarm program silently behind the scenes with the black terminal window hidden.
+            </p>
+          </div>
+          <span className={`status-pill ${connected ? 'ok' : asfInfo?.installed ? 'neutral' : 'warn'}`}>
+            {connected
+              ? 'Connected'
+              : asfInfo?.processRunning
+                ? 'Starting'
+                : asfInfo?.installed
+                  ? 'Ready'
+                  : desktopMode
+                    ? 'Not installed yet'
+                    : 'Windows app feature'}
+          </span>
+        </div>
+
+        <div className="field" style={{ marginBottom: 14 }}>
+          <label className="field-label" htmlFor="asf-folder">
+            Engine folder
+          </label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              id="asf-folder"
+              type="text"
+              className="input"
+              style={{ flex: '1 1 260px' }}
+              placeholder="Default Windows app folder (leave blank for automatic)"
+              value={account.asfFolder}
+              onChange={(e) => onChange({ ...settings, account: { ...account, asfFolder: e.target.value } })}
+            />
+            <button type="button" className="btn" onClick={handleChooseFolder} disabled={!desktopMode}>
+              <FolderOpen size={15} />
+              Browse folder
+            </button>
+          </div>
+          {asfInfo && (
+            <div className="field-hint">
+              {asfInfo.installed
+                ? `Found ArchiSteamFarm at ${asfInfo.exePath}`
+                : 'Click "Download latest" below to automatically install the official Windows release.'}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={handleDownload}
+            disabled={downloading || !desktopMode}
+          >
+            {downloading ? <Loader2 size={15} /> : <Download size={15} />}
+            {downloading ? 'Downloading…' : asfInfo?.installed ? 'Update ArchiSteamFarm' : 'Download latest ArchiSteamFarm'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onStartAsf}
+            disabled={!desktopMode || !asfInfo?.installed}
+          >
+            <Play size={15} />
+            Start quietly
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={onStopAsf}
+            disabled={!desktopMode || (!connected && !asfInfo?.processRunning)}
+          >
+            <Square size={14} />
+            Stop engine
+          </button>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">2. Visual settings builder (no manual JSON needed)</h2>
+            <p className="panel-desc">
+              Fill out your single Steam account details here. Time Turner generates both <code>ASF.json</code> and <code>{account.botName || 'MainAccount'}.json</code> automatically — or import an existing JSON file you already made.
+            </p>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={handleImportJson}>
+            <FileUp size={14} />
+            Import existing JSON
+          </button>
+        </div>
+
+        <div className="field-grid">
+          <div className="field">
+            <label className="field-label" htmlFor="bot-name">
+              Profile name (file name)
+            </label>
+            <input
+              id="bot-name"
+              type="text"
+              className="input"
+              placeholder="MainAccount"
+              value={account.botName}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  account: { ...account, botName: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') },
+                })
+              }
+            />
+            <span className="field-hint">
+              Saves as <code>{account.botName || 'MainAccount'}.json</code>
+            </span>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="steam-owner">
+              Your 64-bit Steam ID (optional)
+            </label>
+            <input
+              id="steam-owner"
+              type="text"
+              inputMode="numeric"
+              className="input tabular"
+              placeholder="e.g. 76561198000000000"
+              value={account.steamOwnerId}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  account: { ...account, steamOwnerId: e.target.value.replace(/\D/g, '') },
+                })
+              }
+            />
+            <span className="field-hint">Used for owner permissions inside ArchiSteamFarm.</span>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="steam-login">
+              Steam login username (optional)
+            </label>
+            <input
+              id="steam-login"
+              type="text"
+              className="input"
+              placeholder="Leave blank to enter at sign-in"
+              value={account.steamLogin}
+              onChange={(e) =>
+                onChange({ ...settings, account: { ...account, steamLogin: e.target.value } })
+              }
+            />
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="steam-pass">
+              Steam password (optional)
+            </label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                id="steam-pass"
+                type={showPassword ? 'text' : 'password'}
+                className="input"
+                placeholder="Leave blank to enter at sign-in"
+                value={account.steamPassword}
+                onChange={(e) =>
+                  onChange({ ...settings, account: { ...account, steamPassword: e.target.value } })
+                }
+              />
+              <button
+                type="button"
+                className="btn btn-icon"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            <span className="field-hint">Stored only on your own Windows PC inside your local config file.</span>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="online-status">
+              Steam online status while running
+            </label>
+            <select
+              id="online-status"
+              className="select"
+              value={account.onlineStatus}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  account: { ...account, onlineStatus: Number(e.target.value) as 0 | 1 | 2 | 3 | 4 | 7 },
+                })
+              }
+            >
+              <option value={1}>Online</option>
+              <option value={7}>Invisible (looks offline to friends)</option>
+              <option value={3}>Away</option>
+              <option value={2}>Busy</option>
+              <option value={4}>Snooze</option>
+              <option value={0}>Offline</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="custom-title">
+              Custom label while idling (optional)
+            </label>
+            <input
+              id="custom-title"
+              type="text"
+              className="input"
+              placeholder="Leave blank to show your real game names"
+              value={account.customGameWhileIdle}
+              onChange={(e) =>
+                onChange({ ...settings, account: { ...account, customGameWhileIdle: e.target.value } })
+              }
+            />
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="ipc-port">
+              Local connection port
+            </label>
+            <input
+              id="ipc-port"
+              type="number"
+              className="input tabular"
+              value={account.ipcPort}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  account: { ...account, ipcPort: Number(e.target.value) || 1242 },
+                })
+              }
+            />
+            <span className="field-hint">Default is 1242 — leave as is unless you changed it.</span>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="ipc-pass">
+              Local control password (optional)
+            </label>
+            <input
+              id="ipc-pass"
+              type="password"
+              className="input"
+              placeholder="Only needed if you set one"
+              value={account.ipcPassword}
+              onChange={(e) =>
+                onChange({ ...settings, account: { ...account, ipcPassword: e.target.value } })
+              }
+            />
+          </div>
+        </div>
+
+        <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+          <RuleToggle
+            checked={account.rememberLogin}
+            onChange={(rememberLogin) =>
+              onChange({ ...settings, account: { ...account, rememberLogin } })
+            }
+            label="Remember my Steam login after Steam Guard approval"
+            description="Lets scheduled runs resume smoothly without asking for your phone approval every time."
+          />
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', paddingTop: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ShieldCheck size={15} style={{ color: 'var(--ok)', flexShrink: 0 }} />
+            <span>
+              Auto-start with Windows is turned <strong>off</strong> — Time Turner only opens when you launch it. Closing the window keeps it running quietly near your Windows clock until you manually quit.
+            </span>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onSwitchToTechnical}>
+            <Code2 size={14} />
+            Inspect generated JSON ({Object.keys(globalJsonPreview).length + Object.keys(botJsonPreview).length} fields)
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onGenerateAndSaveJson}
+          >
+            <FileCheck2 size={15} />
+            Generate & save JSON files
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
