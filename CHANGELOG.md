@@ -2,6 +2,16 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [1.0.5] — 2026-12-22
+
+Makes JSON setup much cleaner by separating **Upload** from **Generate**, and splitting **Generate** into **Mandatory** (default) and **Optional (Experts)** tabs.
+
+- **Upload / Generate JSON switch:** Choose clearly between uploading an existing `ASF.json` / `<Profile>.json` file or generating a new one right inside the **Account** page.
+- **Mandatory tab (shown by default):** Displays only the essential fields — profile name, Steam login username (with exact sign-in reminder), Steam password (blank for phone QR), and **Keep me signed in**.
+- **Optional (Experts) tab:** Organizes secondary/advanced options — 64-bit Steam ID, online status, custom idle label, local connection port, local control password, and update channel — neatly out of the way for power users.
+- **Preserves custom imported keys:** Any extra fields from an uploaded JSON file remain untouched when saving edits.
+- **Startup logo intro:** Shows the Time Turner hourglass logo and wordmark briefly on launch in the matching Cinema Glass style, then smoothly fades into the app (or the 4-step guided setup on first run).
+
 ## [1.0.4] — 2026-12-22
 
 Locks **Cinema Glass** as the standard opening layout, ensures the calm guided setup appears first on brand-new installs, and fixes slow/stuck Steam connections.

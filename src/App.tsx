@@ -77,7 +77,21 @@ export function App() {
   const [previewMode, setPreviewMode] = useState(false);
   const [selectedAppId, setSelectedAppId] = useState<number | null>(null);
   const [showWizard, setShowWizard] = useState(false);
+  const [splashMinDone, setSplashMinDone] = useState(false);
+  const [splashRemoved, setSplashRemoved] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setSplashMinDone(true), 1050);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (hydrated && splashMinDone) {
+      const t = setTimeout(() => setSplashRemoved(true), 420);
+      return () => clearTimeout(t);
+    }
+  }, [hydrated, splashMinDone]);
 
   const backupBeforePreview = useRef<{ settings: AppSettings; hours: HoursStore } | null>(null);
   const contentScrollRef = useRef<HTMLElement | null>(null);
@@ -1089,6 +1103,17 @@ export function App() {
             if (goToPage) setPage(goToPage);
           }}
         />
+      )}
+
+      {!splashRemoved && (
+        <div
+          className={`splash-screen ${hydrated && splashMinDone ? 'fading' : ''}`}
+          aria-hidden={hydrated && splashMinDone}
+        >
+          <img src={logoSmallUrl} alt="Time Turner" className="splash-logo" />
+          <div className="splash-title">Time Turner</div>
+          <div className="splash-rule" />
+        </div>
       )}
 
       {toasts.length > 0 && (

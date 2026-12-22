@@ -25,6 +25,10 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
+<p align="center">
+  <img src="docs/assets/showcase-hero.png" alt="Time Turner — Live Cinema Glass Dashboard" width="100%" />
+</p>
+
 ---
 
 ## What Time Turner Does
@@ -33,16 +37,27 @@
 
 **Time Turner** wraps around the official ArchiSteamFarm engine and turns it into a clean personal Windows desktop application designed around **one Steam account** — while keeping full support for running **multiple games at the same time**.
 
+### Screenshots
+
+<p align="center">
+  <img src="docs/assets/showcase-themes.png" alt="Time Turner — Dark and Light Themes Side-by-Side" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase-setup-timeline.png" alt="Time Turner — Guided First-Time Setup and 24-Hour Timeline" width="100%" />
+</p>
+
 ### Key Features
 
-- **Switchable Simple & Technical Views** — Use a clean, plain-English control panel by default. Flip the toggle in the top bar anytime to inspect the exact generated JSON files, raw activity logs, or run commands manually.
-- **Game Search & Automatic Cover Art** — Search Steam games by name (no hunting down numeric game IDs) and automatically view each game's official cover artwork in your active list, card-farming queue, and hour log.
+- **Switchable Simple & Technical Views** — Opens in the clean **Cinema Glass** Simple view by default (with a brief startup hourglass logo intro). Flip the toggle in the top bar anytime to inspect generated JSON files, raw activity logs, or run commands manually.
+- **Calm 4-Step First-Time Setup** — New installs open directly into a plain-English guided setup (and automatically spot existing ArchiSteamFarm folders with one-click **Use existing setup & open**). Updates from earlier versions skip straight into the app.
+- **Game Search & Automatic Cover Art** — Search Steam games by name (no hunting down numeric game IDs) and automatically view each game's official cover artwork in your active shelf, card-farming queue, and hour log.
 - **Run Playtime & Trading Cards Together** — Keep ArchiSteamFarm's full multi-game support (up to 32 games at once). Turn on **combined mode** to run your chosen playtime games and card-drop queue together in one session, or switch to cards-first whenever you prefer.
 - **Hour Tracking & Automatic Stop Limits** — Logs **This Session**, **Today**, and **All-Time** hours for every game, with a one-click **Save to Spreadsheet (CSV)** export. Set an optional hour limit per game: when a game reaches its target, Time Turner stops just that game while the others keep running (or optionally stops everything).
-- **Visual Settings Builder + JSON Import** — Stop preparing JSON files by hand. Fill out simple forms and toggles and click **Generate & save JSON files** — or **import an existing JSON file** you already made.
+- **Upload / Generate JSON (`Mandatory` & `Optional`)** — Choose between uploading an existing `ASF.json` / profile `.json` file (read-first without overwriting) or generating one right inside the app, with **Mandatory** fields shown by default and **Optional (Experts)** neatly separated.
 - **Rules & Schedules** — Set allowed days and hours (including overnight windows like 11:00 PM to 7:00 AM), overall daily caps, trading & gift preferences, optional safety rules, error-handling alerts, and gentle Steam request pacing.
-- **Smooth Phone Steam Guard Sign-In** — Detects when Steam requests mobile app approval, a 5-character phone code, email code, or a **scannable QR code**, showing clear instructions right inside the app.
-- **Windows-Friendly Background Behavior** — Auto-start with Windows is **off** (it only opens when you run it). Closing the window keeps it running quietly near your **Windows clock** with pop-up notifications until you manually choose **Quit completely**.
+- **Smooth Phone Steam Guard Sign-In** — Detects when Steam requests mobile app approval, a 5-character phone code, email code, or a **scannable QR code**, with a **Cancel connection** button and live elapsed status while connecting.
+- **Single Instance & Quiet Windows Behavior** — Only one copy (and one tray icon) ever runs at a time. Auto-start with Windows is **off**; closing the window keeps Time Turner running quietly near your **Windows clock** with pop-up notifications until you manually choose **Quit completely**.
 - **Cinema Timeline × Atmospheric Glass Design** — Full-bleed game-art hero banner, subtle dynamic color-tinted frosted glass panels, circular hour-target progress ring, 24-hour multi-track timeline, and instant **Dark / Light** theme switching.
 
 ---
