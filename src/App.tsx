@@ -51,6 +51,7 @@ import { RulesSchedulePage } from './components/RulesSchedulePage';
 import { AccountSetupPage } from './components/AccountSetupPage';
 import { TechnicalView } from './components/TechnicalView';
 import { AboutPage } from './components/AboutPage';
+import { OnboardingWizard } from './components/OnboardingWizard';
 import logoSmallUrl from './assets/logo-128.png';
 
 interface ToastItem {
@@ -72,6 +73,7 @@ export function App() {
   const [logs, setLogs] = useState<string[]>([]);
   const [previewMode, setPreviewMode] = useState(false);
   const [selectedAppId, setSelectedAppId] = useState<number | null>(null);
+  const [showWizard, setShowWizard] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const backupBeforePreview = useRef<{ settings: AppSettings; hours: HoursStore } | null>(null);
@@ -115,17 +117,22 @@ export function App() {
   useEffect(() => {
     (async () => {
       const [s, h] = await Promise.all([loadSettings(), loadHours()]);
-      setSettings(s);
-      setHours(h);
-      setHydrated(true);
+      let nextSettings = s;
       if (isTauriEnv()) {
         try {
           const info = await detectAsf(s.account.asfFolder);
           setAsfInfo(info);
+          // Skip onboarding automatically if an existing configured ASF bot is already present
+          if (!s.onboardingCompleted && info.botConfigs.length > 0) {
+            nextSettings = { ...s, onboardingCompleted: true };
+          }
         } catch {
           // Ignore initial detect errors
         }
       }
+      setSettings(nextSettings);
+      setHours(h);
+      setHydrated(true);
     })();
   }, []);
 
@@ -957,11 +964,32 @@ export function App() {
             onSendAuthInput={handleSendAuthInput}
             onNotify={pushToast}
             onSwitchToTechnical={() => setSettings((p) => ({ ...p, viewMode: 'technical' }))}
+            onOpenWizard={() => setShowWizard(true)}
           />
         ) : (
           <AboutPage />
         )}
       </main>
+
+      {hydrated && (!settings.onboardingCompleted || showWizard) && (
+        <OnboardingWizard
+          settings={settings}
+          asfInfo={asfInfo}
+          bot={bot}
+          connected={connected}
+          onChange={setSettings}
+          onRefreshFolder={refreshAsfFolder}
+          onDownloadAsf={handleDownloadAsf}
+          onStartAsf={handleStartAsf}
+          onSendAuthInput={handleSendAuthInput}
+          onNotify={pushToast}
+          onComplete={(goToPage) => {
+            setSettings((prev) => ({ ...prev, onboardingCompleted: true }));
+            setShowWizard(false);
+            if (goToPage) setPage(goToPage);
+          }}
+        />
+      )}
 
       {toasts.length > 0 && (
         <div className="toast-stack" aria-live="polite">

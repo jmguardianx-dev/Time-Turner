@@ -84,6 +84,9 @@ function mergeWithDefaults(partial: Partial<AppSettings>): AppSettings {
   return {
     ...d,
     ...partial,
+    // Existing installs from v1.0.0 / v1.0.1 won't have this flag — skip the first-time wizard on updates
+    onboardingCompleted:
+      typeof partial.onboardingCompleted === 'boolean' ? partial.onboardingCompleted : true,
     account: { ...d.account, ...(partial.account || {}) },
     schedule: { ...d.schedule, ...(partial.schedule || {}) },
     safety: { ...d.safety, ...(partial.safety || {}) },

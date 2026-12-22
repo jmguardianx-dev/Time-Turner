@@ -1580,6 +1580,205 @@ a:focus-visible {
 .spin { animation: ttSpin 750ms linear infinite; }
 @keyframes ttSpin { to { transform: rotate(360deg); } }
 
+/* First-Time Onboarding Wizard */
+.onboarding-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(10, 11, 15, 0.72);
+  backdrop-filter: blur(24px) saturate(1.15);
+  overflow-y: auto;
+  animation: fadeView 200ms var(--ease-out);
+}
+
+[data-theme="light"] .onboarding-screen {
+  background: rgba(244, 241, 234, 0.80);
+}
+
+.onboarding-card {
+  width: 100%;
+  max-width: 540px;
+  border-radius: 20px;
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg), var(--glass-highlight);
+  padding: 28px 32px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.onboarding-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.onboarding-dots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.onboarding-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  transition: width 200ms var(--ease-out), background-color 200ms var(--ease-out);
+}
+
+.onboarding-dot.done {
+  background: var(--ok);
+}
+
+.onboarding-dot.active {
+  width: 24px;
+  background: var(--accent);
+}
+
+.onboarding-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.onboarding-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  box-shadow: 0 0 0 1px var(--accent-border);
+  margin-bottom: 4px;
+}
+
+.onboarding-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.onboarding-lead {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  max-width: 440px;
+}
+
+.onboarding-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 4px;
+}
+
+.onboarding-cta {
+  height: 42px;
+  width: 100%;
+  font-size: 13.5px;
+}
+
+.onboarding-ready-box {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 15px 16px;
+  border-radius: var(--radius-md);
+  background: var(--ok-soft);
+  border: 1px solid rgba(89, 179, 130, 0.35);
+}
+
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 110ms var(--ease-out);
+}
+
+.choice-card:hover {
+  border-color: var(--border-strong);
+}
+
+.choice-card:active {
+  transform: scale(0.98);
+}
+
+.choice-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.choice-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.choice-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* Collapsible Advanced Section */
+.advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 11px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms var(--ease-out);
+}
+
+.advanced-toggle:hover {
+  color: var(--text-primary);
+}
+
+@media (max-width: 580px) {
+  .onboarding-card {
+    padding: 22px 20px;
+  }
+  .choice-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Responsive */
 @media (max-width: 1020px) {
   .library-stage {

@@ -23,6 +23,7 @@ export function createDefaultSettings(): AppSettings {
   return {
     theme: 'dark',
     viewMode: 'simple',
+    onboardingCompleted: false,
     stopAllOnAnyLimit: false,
     runCardsAndGamesTogether: true,
     mode: 'both',

@@ -13,6 +13,8 @@ import {
   Loader2,
   Eye,
   EyeOff,
+  ChevronDown,
+  Sparkles,
 } from 'lucide-react';
 import { AppSettings, AsfBotSnapshot, AsfFolderInfo } from '../types';
 import {
@@ -42,6 +44,7 @@ interface AccountSetupPageProps {
   onSendAuthInput: (type: number, value: string) => Promise<void>;
   onNotify: (msg: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
   onSwitchToTechnical: () => void;
+  onOpenWizard: () => void;
 }
 
 const INPUT_LABELS: Record<number, { title: string; hint: string; placeholder: string; isCode?: boolean }> = {
@@ -104,10 +107,12 @@ export function AccountSetupPage({
   onSendAuthInput,
   onNotify,
   onSwitchToTechnical,
+  onOpenWizard,
 }: AccountSetupPageProps) {
   const [downloading, setDownloading] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [authValue, setAuthValue] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrError, setQrError] = useState<string>('');
@@ -429,12 +434,27 @@ export function AccountSetupPage({
         </div>
       </section>
 
+      <section className="panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Sparkles size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <div>
+            <h2 className="panel-title">Prefer a guided setup?</h2>
+            <p className="panel-desc">
+              Walk through setting up your Steam account step by step in plain English.
+            </p>
+          </div>
+        </div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={onOpenWizard}>
+          Open setup guide
+        </button>
+      </section>
+
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">2. Visual settings builder (no manual JSON needed)</h2>
+            <h2 className="panel-title">2. Account & sign-in settings</h2>
             <p className="panel-desc">
-              Fill out your single Steam account details here. Time Turner generates both <code>ASF.json</code> and <code>{account.botName || 'MainAccount'}.json</code> automatically — or import an existing JSON file you already made.
+              Time Turner builds your settings files automatically — or import an existing saved file you already made.
             </p>
           </div>
           <button type="button" className="btn btn-sm" onClick={handleImportJson}>
@@ -445,57 +465,14 @@ export function AccountSetupPage({
 
         <div className="field-grid">
           <div className="field">
-            <label className="field-label" htmlFor="bot-name">
-              Profile name (file name)
-            </label>
-            <input
-              id="bot-name"
-              type="text"
-              className="input"
-              placeholder="MainAccount"
-              value={account.botName}
-              onChange={(e) =>
-                onChange({
-                  ...settings,
-                  account: { ...account, botName: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') },
-                })
-              }
-            />
-            <span className="field-hint">
-              Saves as <code>{account.botName || 'MainAccount'}.json</code>
-            </span>
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="steam-owner">
-              Your 64-bit Steam ID (optional)
-            </label>
-            <input
-              id="steam-owner"
-              type="text"
-              inputMode="numeric"
-              className="input tabular"
-              placeholder="e.g. 76561198000000000"
-              value={account.steamOwnerId}
-              onChange={(e) =>
-                onChange({
-                  ...settings,
-                  account: { ...account, steamOwnerId: e.target.value.replace(/\D/g, '') },
-                })
-              }
-            />
-            <span className="field-hint">Used for owner permissions inside ArchiSteamFarm.</span>
-          </div>
-
-          <div className="field">
             <label className="field-label" htmlFor="steam-login">
-              Steam login username (optional)
+              Steam username (optional)
             </label>
             <input
               id="steam-login"
               type="text"
               className="input"
-              placeholder="Leave blank to enter at sign-in"
+              placeholder="Leave blank if using phone QR sign-in"
               value={account.steamLogin}
               onChange={(e) =>
                 onChange({ ...settings, account: { ...account, steamLogin: e.target.value } })
@@ -512,7 +489,7 @@ export function AccountSetupPage({
                 id="steam-pass"
                 type={showPassword ? 'text' : 'password'}
                 className="input"
-                placeholder="Leave blank to enter at sign-in"
+                placeholder="Leave blank if using phone QR sign-in"
                 value={account.steamPassword}
                 onChange={(e) =>
                   onChange({ ...settings, account: { ...account, steamPassword: e.target.value } })
@@ -527,12 +504,12 @@ export function AccountSetupPage({
                 {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
-            <span className="field-hint">Stored only on your own Windows PC inside your local config file.</span>
+            <span className="field-hint">Stored only on your own Windows PC.</span>
           </div>
 
           <div className="field">
             <label className="field-label" htmlFor="online-status">
-              Steam online status while running
+              How you appear to Steam friends
             </label>
             <select
               id="online-status"
@@ -553,57 +530,121 @@ export function AccountSetupPage({
               <option value={0}>Offline</option>
             </select>
           </div>
+        </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="custom-title">
-              Custom label while idling (optional)
-            </label>
-            <input
-              id="custom-title"
-              type="text"
-              className="input"
-              placeholder="Leave blank to show your real game names"
-              value={account.customGameWhileIdle}
-              onChange={(e) =>
-                onChange({ ...settings, account: { ...account, customGameWhileIdle: e.target.value } })
-              }
+        <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+          <button
+            type="button"
+            className="advanced-toggle"
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced((v) => !v)}
+          >
+            <span>Advanced options (profile name, Steam ID, connection port)</span>
+            <ChevronDown
+              size={16}
+              style={{
+                transform: showAdvanced ? 'rotate(180deg)' : 'rotate(0deg)',
+                transition: 'transform 160ms var(--ease-out)',
+              }}
             />
-          </div>
+          </button>
 
-          <div className="field">
-            <label className="field-label" htmlFor="ipc-port">
-              Local connection port
-            </label>
-            <input
-              id="ipc-port"
-              type="number"
-              className="input tabular"
-              value={account.ipcPort}
-              onChange={(e) =>
-                onChange({
-                  ...settings,
-                  account: { ...account, ipcPort: Number(e.target.value) || 1242 },
-                })
-              }
-            />
-            <span className="field-hint">Default is 1242 — leave as is unless you changed it.</span>
-          </div>
+          {showAdvanced && (
+            <div className="field-grid" style={{ paddingTop: 10 }}>
+              <div className="field">
+                <label className="field-label" htmlFor="bot-name">
+                  Profile name (file name)
+                </label>
+                <input
+                  id="bot-name"
+                  type="text"
+                  className="input"
+                  placeholder="MainAccount"
+                  value={account.botName}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      account: { ...account, botName: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') },
+                    })
+                  }
+                />
+                <span className="field-hint">
+                  Saves as <code>{account.botName || 'MainAccount'}.json</code>
+                </span>
+              </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="ipc-pass">
-              Local control password (optional)
-            </label>
-            <input
-              id="ipc-pass"
-              type="password"
-              className="input"
-              placeholder="Only needed if you set one"
-              value={account.ipcPassword}
-              onChange={(e) =>
-                onChange({ ...settings, account: { ...account, ipcPassword: e.target.value } })
-              }
-            />
-          </div>
+              <div className="field">
+                <label className="field-label" htmlFor="steam-owner">
+                  Your 64-bit Steam ID (optional)
+                </label>
+                <input
+                  id="steam-owner"
+                  type="text"
+                  inputMode="numeric"
+                  className="input tabular"
+                  placeholder="e.g. 76561198000000000"
+                  value={account.steamOwnerId}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      account: { ...account, steamOwnerId: e.target.value.replace(/\D/g, '') },
+                    })
+                  }
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="custom-title">
+                  Custom label while idling (optional)
+                </label>
+                <input
+                  id="custom-title"
+                  type="text"
+                  className="input"
+                  placeholder="Leave blank to show your real game names"
+                  value={account.customGameWhileIdle}
+                  onChange={(e) =>
+                    onChange({ ...settings, account: { ...account, customGameWhileIdle: e.target.value } })
+                  }
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="ipc-port">
+                  Local connection port
+                </label>
+                <input
+                  id="ipc-port"
+                  type="number"
+                  className="input tabular"
+                  value={account.ipcPort}
+                  onChange={(e) =>
+                    onChange({
+                      ...settings,
+                      account: { ...account, ipcPort: Number(e.target.value) || 1242 },
+                    })
+                  }
+                />
+                <span className="field-hint">Default is 1242 — leave as is unless you changed it.</span>
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="ipc-pass">
+                  Local control password (optional)
+                </label>
+                <input
+                  id="ipc-pass"
+                  type="password"
+                  className="input"
+                  placeholder="Only needed if you set one"
+                  value={account.ipcPassword}
+                  onChange={(e) =>
+                    onChange({ ...settings, account: { ...account, ipcPassword: e.target.value } })
+                  }
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--border)' }}>

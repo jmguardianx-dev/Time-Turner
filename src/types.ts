@@ -119,6 +119,7 @@ export interface AccountSetupConfig {
 export interface AppSettings {
   theme: ThemeMode;
   viewMode: ViewMode;
+  onboardingCompleted: boolean;
   stopAllOnAnyLimit: boolean;
   runCardsAndGamesTogether: boolean;
   mode: 'both' | 'chosen' | 'cards';

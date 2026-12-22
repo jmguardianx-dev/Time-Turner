@@ -2,6 +2,14 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [1.0.2] — 2026-12-22
+
+Streamlines first-time setup with a calm, plain-English 4-step guide (existing users updating from `1.0.0` or `1.0.1` skip straight into the app).
+
+- **New First-Time Setup Guide:** Walks new users through Welcome (or importing an existing settings file), one-click helper setup, choosing **Scan with my phone** vs. **Use username & password**, and live QR / Steam Guard confirmation — with minimal technical wording.
+- **Updates skip setup automatically:** Existing installs from earlier versions are preserved automatically so you only ever see the setup guide on a brand-new install (or when you click **Open setup guide** inside **Account**).
+- **Simpler Account page:** Rarely changed technical fields (profile name, 64-bit Steam ID, custom idle label, local port, and control password) are tucked neatly inside a collapsed **Advanced options** drawer.
+
 ## [1.0.1] — 2026-12-22
 
 Fixes the Steam Guard QR code sign-in flow and improves connection feedback.
