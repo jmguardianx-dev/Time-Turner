@@ -406,7 +406,7 @@ export function evaluateSchedule(
   now = new Date()
 ): { allowed: boolean; reason: string } {
   if (!schedule.enabled) {
-    return { allowed: true, reason: 'Schedule is off — runs anytime you start it.' };
+    return { allowed: true, reason: 'Schedule is off, so games run whenever you start them.' };
   }
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const currentDay = now.getDay();
@@ -531,6 +531,8 @@ export function buildSamplePreviewData(): {
       appId: 413150,
       name: 'Stardew Valley',
       headerImage: steamHeaderUrl(413150),
+      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/413150/capsule_616x353.jpg',
+      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/413150/library_hero.jpg',
       enabled: true,
       hourLimit: 12,
       startHours: 40,
@@ -540,6 +542,8 @@ export function buildSamplePreviewData(): {
       appId: 367520,
       name: 'Hollow Knight',
       headerImage: steamHeaderUrl(367520),
+      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/367520/f30cc19e25cce7e46cd7dfe89f3ee7852e634232/capsule_616x353.jpg',
+      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/367520/0daf3933d392d7bb7c5a890917e20c917fcc458e/library_hero.jpg',
       enabled: true,
       hourLimit: 8,
       limitReached: false,
@@ -548,6 +552,8 @@ export function buildSamplePreviewData(): {
       appId: 1145360,
       name: 'Hades',
       headerImage: steamHeaderUrl(1145360),
+      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/capsule_616x353.jpg',
+      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/library_hero.jpg',
       enabled: true,
       hourLimit: 10,
       limitReached: false,
@@ -556,6 +562,8 @@ export function buildSamplePreviewData(): {
       appId: 620,
       name: 'Portal 2',
       headerImage: steamHeaderUrl(620),
+      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/02b755eb0cf5f41c1838a99c9a353ebce32a88cd/capsule_616x353.jpg',
+      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/a58588d857b8683f8065e55f97ab82ad8a945c51/library_hero.jpg',
       enabled: false,
       hourLimit: 4,
       limitReached: true,
@@ -604,8 +612,8 @@ export function buildSamplePreviewData(): {
       },
     },
     events: [
-      makeEvent('success', 'Running 3 chosen games simultaneously (Stardew Valley, Hollow Knight, Hades).'),
-      makeEvent('warn', 'Portal 2 reached its 4-hour target and was stopped automatically. Other games kept running.'),
+      makeEvent('success', 'Running 3 chosen games (Stardew Valley, Hollow Knight, Hades).'),
+      makeEvent('warn', 'Portal 2 reached its 4-hour limit and stopped. Other games keep running.'),
       makeEvent('info', 'Connected to Steam account via saved login.'),
     ],
   };
@@ -638,7 +646,7 @@ export function buildSamplePreviewData(): {
     '2026-12-22 10:00:04|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|OnLoggedOn() Successfully logged on!',
     '2026-12-22 10:00:06|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|Idle() Now idling: 413150, 367520, 1145360',
     '2026-12-22 10:00:08|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|StartFarming() Now farming: Terraria (105600)',
-    '2026-12-22 11:18:22|ArchiSteamFarm-7.0.0.12|WARN|TimeTurner|Portal 2 (620) hit its 4h target limit — removed from active list.',
+    '2026-12-22 11:18:22|ArchiSteamFarm-7.0.0.12|WARN|TimeTurner|Portal 2 (620) hit its 4h target limit, removed from active list.',
   ];
 
   return { games, hours, bot, logs };

@@ -10,7 +10,7 @@ interface AccountBadgeProps {
   accountName: string;
 }
 
-/** Which Steam account is connected — or was last connected — with its name, login and Steam ID. */
+/** Which Steam account is connected (or was last connected), with its name, login and Steam ID. */
 export function AccountBadge({ settings, bot, signIn, accountName }: AccountBadgeProps) {
   const online = signIn.phase === 'connected';
   const linked = settings.linkedAccount;

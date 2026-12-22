@@ -37,7 +37,7 @@ const steamCode = (v: string) => {
 export const INPUT_PROMPTS: Record<number, InputPrompt> = {
   1: {
     heading: 'What is your Steam login name?',
-    hint: 'The name you type to sign in to Steam — not your profile nickname or email address.',
+    hint: 'The name you type to sign in to Steam, not your nickname or email address.',
     placeholder: 'Steam login name',
     clean: nonEmpty,
   },

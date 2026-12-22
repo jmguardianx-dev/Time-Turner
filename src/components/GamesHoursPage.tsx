@@ -205,7 +205,7 @@ export function GamesHoursPage({
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={onExportCsv}>
               <Download size={13} />
-              Save to Spreadsheet
+              Save to spreadsheet
             </button>
           </div>
         </div>
@@ -214,7 +214,7 @@ export function GamesHoursPage({
           <div className="empty-state">
             <h3>Nothing logged yet</h3>
             <p>
-              Use the search bar above to add one or more Steam games. Cover art, timers, and hour targets will appear here automatically.
+              Search for a game above to add it.
             </p>
           </div>
         ) : (

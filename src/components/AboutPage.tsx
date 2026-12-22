@@ -9,28 +9,28 @@ export function AboutPage() {
       name: 'ArchiSteamFarm',
       author: 'JustArchiNET',
       license: 'Apache 2.0',
-      desc: 'The trusted open-source engine running quietly behind Time Turner for Steam card farming, multi-game idling, and Steam Guard login.',
+      desc: 'Runs the games, collects the cards and signs in to Steam. Time Turner controls it.',
       url: 'https://github.com/JustArchiNET/ArchiSteamFarm',
     },
     {
       name: 'SteamKit2',
       author: 'SteamRE',
       license: 'LGPL 2.1',
-      desc: 'Core Steam communication library that powers ArchiSteamFarm without needing the full Steam client open.',
+      desc: 'Lets ArchiSteamFarm talk to Steam without the Steam app being open.',
       url: 'https://github.com/SteamRE/SteamKit',
     },
     {
       name: 'Tauri & Rust',
       author: 'Tauri Programme',
       license: 'MIT / Apache 2.0',
-      desc: 'Provides the lightweight Windows desktop shell, hidden engine launcher, clock-area tray icon, and native pop-up notifications.',
+      desc: 'The Windows part of the app: the window, the icon next to the clock and the notifications.',
       url: 'https://tauri.app',
     },
     {
       name: 'React, TypeScript & Lucide',
-      author: 'Open Source Contributors',
+      author: 'their open-source contributors',
       license: 'MIT',
-      desc: 'Powers the Cinema Glass obsidian interface, switchable Simple / Technical views, crisp iconography, and QR code sign-in display.',
+      desc: 'Everything you see on screen, including the icons.',
       url: 'https://lucide.dev',
     },
   ];
@@ -49,7 +49,7 @@ export function AboutPage() {
               Time Turner
             </h2>
             <p style={{ margin: '4px 0 10px', fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 620 }}>
-              A calm, personal Windows desktop companion for ArchiSteamFarm — designed so anyone can understand what is running, search games with artwork, track and cap hours across multiple games, build settings files visually, and switch to raw technical details whenever needed.
+              A Windows app that runs ArchiSteamFarm for you. Pick games by name, see how long each has run, and set a limit for when it should stop.
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <span className="status-pill neutral tabular">Version {version}</span>
@@ -70,9 +70,9 @@ export function AboutPage() {
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Creator & development</h2>
+            <h2 className="panel-title">Made by</h2>
             <p className="panel-desc">
-              Ownership and project attribution for Time Turner.
+              Who made it, and where your data goes.
             </p>
           </div>
         </div>
@@ -85,18 +85,18 @@ export function AboutPage() {
               </span>
             </div>
             <p className="credit-item-desc">
-              Conceived, designed, and directed by <strong>jmguardianx-dev</strong> for personal Windows use — bringing plain-English controls, multi-game hour targets, visual config building, and Steam artwork to ArchiSteamFarm.
+              Made by <strong>jmguardianx-dev</strong>, who wanted to use ArchiSteamFarm without its text window and JSON files.
             </p>
           </div>
           <div className="credit-item">
             <div className="credit-item-title">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                 <Shield size={15} style={{ color: 'var(--accent)' }} />
-                Privacy & local storage
+                Your data
               </span>
             </div>
             <p className="credit-item-desc">
-              Your Steam settings, login keys, rules, and logged hours stay locally on your own Windows PC. Nothing is uploaded to any external server by Time Turner.
+              Your settings, login and hours are saved on this PC. Sign-in goes to Steam, and game names and pictures come from the Steam store.
             </p>
           </div>
         </div>
@@ -105,9 +105,9 @@ export function AboutPage() {
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Attributions & open-source credits</h2>
+            <h2 className="panel-title">Open-source projects used</h2>
             <p className="panel-desc">
-              Time Turner is built with gratitude on top of the following projects.
+              Time Turner wouldn't work without these.
             </p>
           </div>
         </div>
@@ -141,7 +141,7 @@ export function AboutPage() {
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
           <Heart size={16} style={{ color: 'var(--accent)', marginTop: 2, flexShrink: 0 }} />
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            <strong style={{ color: 'var(--text-primary)' }}>Notices:</strong> Steam, the Steam logo, and all game cover artwork belong to Valve Corporation and their respective game publishers. Time Turner is an independent personal desktop utility and is not affiliated with Valve, JustArchiNET, or Warner Bros. The name and hourglass emblem are inspired by classic time-keeping instruments. Licensed under the Apache License 2.0.
+            <strong style={{ color: 'var(--text-primary)' }}>Notices:</strong> Steam and the game artwork belong to Valve and the game publishers. Time Turner has no connection to Valve, JustArchiNET or Warner Bros. Licensed under the Apache License 2.0.
           </div>
         </div>
       </section>

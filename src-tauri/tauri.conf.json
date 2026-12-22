@@ -44,7 +44,7 @@
         "installMode": "currentUser"
       }
     },
-    "shortDescription": "Calm Windows desktop companion for ArchiSteamFarm",
-    "longDescription": "Time Turner wraps ArchiSteamFarm in a clean Windows desktop interface with game search, cover art, simultaneous multi-game hour limits, schedules, a visual JSON builder, and switchable simple/technical views."
+    "shortDescription": "Windows app that runs ArchiSteamFarm",
+    "longDescription": "Runs ArchiSteamFarm in the background. Find games by name, see how long each one has run, and set hour limits and a schedule."
   }
 }

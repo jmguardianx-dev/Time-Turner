@@ -61,7 +61,7 @@ jobs:
           Get-ChildItem release-files
 
           # Release notes: this version's section of CHANGELOG.md, followed by the downloads
-          $match = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## \[$([regex]::Escape($ver))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
+          $match = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $([regex]::Escape($ver)) [^\r\n]*\r?\n(.*?)(?=^## |\z)")
           $notes = $match.Groups[1].Value.Trim() + "`n`n### Downloads`n- **``Time-Turner-$tag-Setup.exe``**: Windows installer (recommended)`n- **``Time-Turner-$tag-Portable.exe``**: runs directly, no installation needed`n"
           Set-Content release-notes.md $notes
           $notes

@@ -2,7 +2,7 @@
   "name": "time-turner",
   "private": true,
   "version": "2.2.0",
-  "description": "Time Turner — A calm, modern Windows desktop companion for ArchiSteamFarm.",
+  "description": "Windows app that runs ArchiSteamFarm, with game search, hours and hour limits.",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -9,6 +9,7 @@ import {
   Trash2,
   AlertTriangle,
   Layers,
+  Loader2,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -37,6 +38,9 @@ interface NowPlayingPageProps {
   /** Games ArchiSteamFarm was told to run right now */
   runningIds: number[];
   pausedByUser: boolean;
+  /** Start was pressed or happens by itself, and no game runs yet */
+  starting: boolean;
+  scanningCards: boolean;
   previewMode: boolean;
   selectedAppId: number | null;
   onSelectGame: (appId: number) => void;
@@ -61,6 +65,8 @@ export function NowPlayingPage({
   gate,
   runningIds,
   pausedByUser,
+  starting,
+  scanningCards,
   previewMode,
   selectedAppId,
   onSelectGame,
@@ -110,9 +116,9 @@ export function NowPlayingPage({
       settings.mode !== 'chosen' && cardFarmingCurrent.length > 0
         ? ` + ${cardFarmingCurrent.length} card game`
         : '';
-    heroEyebrow = `Sample preview · ${activeGames.length} playtime${cardsLabel} together`;
+    heroEyebrow = `Sample preview · ${activeGames.length} ${activeGames.length === 1 ? 'game' : 'games'}${cardsLabel} running`;
     heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-    heroSub = 'Exploring live timers and cover art.';
+    heroSub = 'The hours here are made up, so you can look around safely.';
   } else if (needsAuth) {
     statusTone = 'warn';
     heroEyebrow = 'Steam needs you';
@@ -139,6 +145,13 @@ export function NowPlayingPage({
       heroEyebrow = `Connected as ${accountName}`;
       heroHeadline = 'Waiting while you play';
       heroSub = 'This Steam account is playing on another device. Time Turner continues when you stop.';
+    } else if (starting) {
+      statusTone = 'warn';
+      heroEyebrow = `Connected as ${accountName}`;
+      heroHeadline = 'Starting your games…';
+      heroSub = scanningCards
+        ? 'Checking your account for games with trading cards left. This can take a minute or two.'
+        : 'Sending your games to Steam.';
     } else if (runningIds.length > 0) {
       statusTone = 'ok';
       heroEyebrow = `Connected as ${accountName}`;
@@ -191,6 +204,8 @@ export function NowPlayingPage({
     !game.limitReached &&
     !pausedByUser &&
     (previewMode || (online && runningIds.includes(game.appId)));
+
+  const startLabel = !online ? 'Connecting…' : scanningCards ? 'Checking for cards…' : 'Starting…';
 
   const combinedStatusText =
     settings.mode === 'chosen'
@@ -251,9 +266,11 @@ export function NowPlayingPage({
                 type="button"
                 className="btn btn-primary"
                 onClick={onStartOrResume}
+                disabled={starting}
+                aria-busy={starting}
               >
-                <Play size={15} />
-                {signIn.phase === 'failed' ? 'Try again' : 'Connect & start'}
+                {starting ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
+                {starting ? startLabel : signIn.phase === 'failed' ? 'Try again' : 'Connect & start'}
               </button>
               <button
                 type="button"
@@ -266,10 +283,16 @@ export function NowPlayingPage({
           ) : (
             <>
               {(pausedByUser || runningIds.length === 0) && !(previewMode && !pausedByUser) && (
-                <button type="button" className="btn btn-primary" onClick={onStartOrResume}>
-                <Play size={15} />
-                {pausedByUser ? 'Resume all' : 'Start'}
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={onStartOrResume}
+                  disabled={starting}
+                  aria-busy={starting}
+                >
+                  {starting ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
+                  {starting ? startLabel : pausedByUser ? 'Resume all' : 'Start'}
+                </button>
               )}
               <button type="button" className="btn" onClick={onPauseAll}>
                 <Pause size={15} />
@@ -297,7 +320,7 @@ export function NowPlayingPage({
         <section className="panel empty-state">
           <h3>Your shelf is empty</h3>
           <p>
-            Search Steam by game title to add one or several games. Time Turner will fetch their artwork, tint the frosted canvas subtly, and track every timer together.
+            Search Steam by name to add a game. The cover art is added for you.
           </p>
           <button
             type="button"
@@ -493,7 +516,7 @@ export function NowPlayingPage({
         <div className="panel-header">
           <div>
             <h2 className="panel-title">Recent activity</h2>
-            <p className="panel-desc">Plain-English summary of what Time Turner did.</p>
+            <p className="panel-desc">What Time Turner did, newest first.</p>
           </div>
           <button
             type="button"
@@ -507,7 +530,7 @@ export function NowPlayingPage({
 
         {hours.events.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
-            Events appear here as soon as games start, hit targets, or follow your schedule.
+            Nothing yet. Games starting, stopping and reaching limits show up here.
           </div>
         ) : (
           <div className="event-list">

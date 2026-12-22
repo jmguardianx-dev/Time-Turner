@@ -213,7 +213,7 @@ export function AccountSetupPage({
           <div>
             <h2 className="panel-title">ArchiSteamFarm engine</h2>
             <p className="panel-desc">
-              Time Turner runs the official ArchiSteamFarm program silently behind the scenes with the black terminal window hidden.
+              The program that talks to Steam. Time Turner runs it in the background and hides its text window.
             </p>
           </div>
           <span className={`status-pill ${connected ? 'ok' : asfInfo?.installed ? 'neutral' : 'warn'}`}>
@@ -253,7 +253,7 @@ export function AccountSetupPage({
             <div className="field-hint">
               {asfInfo.installed
                 ? `Found ArchiSteamFarm at ${asfInfo.exePath}`
-                : 'Click "Download latest" below to automatically install the official Windows release.'}
+                : 'Not found here. Click "Download latest" below to install it.'}
             </div>
           )}
         </div>
@@ -276,7 +276,7 @@ export function AccountSetupPage({
           <div>
             <h2 className="panel-title">Settings files</h2>
             <p className="panel-desc">
-              Upload an existing settings file you already have, or generate one cleanly right here.
+              Upload a settings file you already have, or make one here.
             </p>
           </div>
           <div className="segmented" role="tablist" aria-label="JSON setup method">
@@ -308,7 +308,7 @@ export function AccountSetupPage({
             <FileUp size={26} style={{ color: 'var(--accent)' }} />
             <div style={{ fontWeight: 600, fontSize: 15 }}>Upload an existing JSON file</div>
             <p style={{ margin: 0, maxWidth: 460, fontSize: 13, color: 'var(--text-secondary)' }}>
-              Pick your saved <code>ASF.json</code> or profile <code>.json</code> file. Time Turner reads it directly without changing the original file on disk, and preserves any extra custom fields inside.
+              Pick your saved <code>ASF.json</code> or profile <code>.json</code> file. The original file isn't changed, and any extra settings in it are kept.
             </p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
               <button type="button" className="btn btn-primary" onClick={handleImportJson}>
@@ -381,8 +381,8 @@ export function AccountSetupPage({
               </div>
               <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
                 {generateTab === 'mandatory'
-                  ? 'Only the essentials needed to connect and save your profile.'
-                  : 'Extra controls for power users — safe defaults are already set.'}
+                  ? 'What Steam needs to sign you in.'
+                  : 'You can leave all of these as they are.'}
               </span>
             </div>
 
@@ -426,7 +426,7 @@ export function AccountSetupPage({
                       }
                     />
                     <span className="field-hint">
-                      Exact sign-in name — <strong>not</strong> your profile nickname, email, or 17-digit Steam ID.
+                      The name you sign in with, <strong>not</strong> your nickname, email address or Steam ID.
                     </span>
                   </div>
 
@@ -454,7 +454,7 @@ export function AccountSetupPage({
                         {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
-                    <span className="field-hint">Stored only on your own Windows PC.</span>
+                    <span className="field-hint">Saved only on this PC.</span>
                   </div>
                 </div>
 
@@ -465,7 +465,7 @@ export function AccountSetupPage({
                       onChange({ ...settings, account: { ...account, rememberLogin } })
                     }
                     label="Remember my Steam login after Steam Guard approval"
-                    description="Lets scheduled runs resume smoothly without asking for your phone approval every time."
+                    description="Otherwise Steam asks for approval every time."
                   />
                 </div>
               </>
@@ -490,7 +490,7 @@ export function AccountSetupPage({
                     }
                   />
                   <span className="field-hint">
-                    Used only for ArchiSteamFarm owner permissions — not for logging in.
+                    Tells ArchiSteamFarm who its owner is. It isn't used to sign in.
                   </span>
                 </div>
 
@@ -571,7 +571,7 @@ export function AccountSetupPage({
                       })
                     }
                   />
-                  <span className="field-hint">Default is 1242 — leave as is unless you changed it.</span>
+                  <span className="field-hint">1242 unless you changed it in ArchiSteamFarm.</span>
                 </div>
 
                 <div className="field">
@@ -608,7 +608,7 @@ export function AccountSetupPage({
                       {Object.keys(settings.extraGlobalJson).length +
                         Object.keys(settings.extraBotJson).length}
                     </strong>{' '}
-                    extra custom field(s) preserved from your existing JSON file.
+                    extra setting(s) kept from your existing JSON file.
                   </div>
                 )}
               </div>
@@ -617,7 +617,7 @@ export function AccountSetupPage({
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', paddingTop: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
               <ShieldCheck size={15} style={{ color: 'var(--ok)', flexShrink: 0 }} />
               <span>
-                Auto-start with Windows is turned <strong>off</strong> — Time Turner only opens when you launch it. Closing the window keeps it running quietly near your Windows clock until you manually quit.
+                Time Turner doesn't start with Windows. Closing the window leaves it running next to the clock until you quit it there.
               </span>
             </div>
           </>
