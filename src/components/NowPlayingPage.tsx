@@ -22,6 +22,7 @@ import {
   formatHoursShort,
   todayKey,
 } from '../lib/defaults';
+import { getHourProgress } from '../lib/hourPlan';
 import { RunGate } from '../lib/playback';
 import { SignInState } from '../lib/signin';
 import { GameArtwork } from './GameArtwork';
@@ -93,10 +94,11 @@ export function NowPlayingPage({
     settings.games[0] ||
     null;
 
+  const heroSource = focusedGame?.heroImage || focusedGame?.headerImage || '';
   const [heroArtUrl, setHeroArtUrl] = useState<string>('');
   useEffect(() => {
-    setHeroArtUrl(focusedGame?.headerImage || '');
-  }, [focusedGame?.appId, focusedGame?.headerImage]);
+    setHeroArtUrl(heroSource);
+  }, [heroSource]);
 
   const now = new Date();
   const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
@@ -145,8 +147,14 @@ export function NowPlayingPage({
     } else if (runningIds.length > 0) {
       statusTone = 'ok';
       heroEyebrow = `Connected as ${accountName}`;
-      heroHeadline = `${runningIds.length} ${runningIds.length === 1 ? 'game' : 'games'} running`;
-      heroSub = `${formatHoursShort(todayTotalSeconds)} logged today.`;
+      // Count the chosen games shown below; the ones added for trading cards are mentioned separately
+      const chosen = runningIds.filter((id) => activeGames.some((g) => g.appId === id)).length;
+      const cards = runningIds.length - chosen;
+      const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+      heroHeadline = chosen > 0 ? `${count(chosen, 'game')} running` : `${count(cards, 'card game')} running`;
+      heroSub =
+        (chosen > 0 && cards > 0 ? `Plus ${count(cards, 'other game')} running for trading cards. ` : '') +
+        `${formatHoursShort(todayTotalSeconds)} logged today.`;
     } else {
       heroEyebrow = `Connected as ${accountName}`;
       heroHeadline = 'No games running';
@@ -176,12 +184,12 @@ export function NowPlayingPage({
   const focusedSession = focusedStat?.sessionSeconds || 0;
   const focusedToday = focusedStat?.dailySeconds?.[today] || 0;
   const focusedTotal = focusedStat?.totalSeconds || 0;
-  const focusedLimitSec = focusedGame?.hourLimit != null ? focusedGame.hourLimit * 3600 : null;
-  const focusedPct = focusedLimitSec ? Math.min(100, (focusedTotal / focusedLimitSec) * 100) : 0;
+  const focusedProgress = focusedGame ? getHourProgress(focusedGame, focusedTotal) : null;
+  const focusedPct = focusedProgress?.pct ?? null;
 
   const ringRadius = 36;
   const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringOffset = ringCircumference * (1 - (focusedLimitSec ? focusedPct / 100 : 0.25));
+  const ringOffset = ringCircumference * (1 - (focusedPct != null ? focusedPct / 100 : 0.25));
 
   const isGameRunning = (game: ManagedGame) =>
     game.enabled &&
@@ -223,7 +231,10 @@ export function NowPlayingPage({
             <img
               src={heroArtUrl}
               alt=""
-              onError={() => setHeroArtUrl('')}
+              onError={() => {
+                const smaller = focusedGame?.headerImage || '';
+                setHeroArtUrl((url) => (url === smaller ? '' : smaller));
+              }}
             />
           </div>
         )}
@@ -307,6 +318,7 @@ export function NowPlayingPage({
           <div className="poster-shelf">
             {settings.games.map((game) => {
               const stat = hours.games[String(game.appId)];
+              const progress = getHourProgress(game, stat?.totalSeconds || 0);
               const running = isGameRunning(game);
               const isSelected = focusedGame?.appId === game.appId;
               return (
@@ -317,7 +329,7 @@ export function NowPlayingPage({
                   onClick={() => onSelectGame(game.appId)}
                 >
                   <div className="poster-art-wrap">
-                    <GameArtwork appId={game.appId} name={game.name} src={game.headerImage} />
+                    <GameArtwork appId={game.appId} name={game.name} src={game.artImage || game.headerImage} fallbackSrc={game.headerImage} />
                   </div>
                   <div className="poster-meta">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -331,8 +343,8 @@ export function NowPlayingPage({
                       </span>
                     </div>
                     <span className="poster-sub">
-                      <span>{game.limitReached ? 'Limit reached' : formatHoursShort(stat?.totalSeconds || 0)}</span>
-                      <span>{game.hourLimit ? `/${game.hourLimit}h` : '∞'}</span>
+                      <span>{game.limitReached ? 'Limit reached' : progress.doneText}</span>
+                      <span>{progress.goalText ? `/ ${progress.goalText}` : '∞'}</span>
                     </span>
                   </div>
                 </button>
@@ -355,23 +367,23 @@ export function NowPlayingPage({
                 <GameArtwork
                   appId={focusedGame.appId}
                   name={focusedGame.name}
-                  src={focusedGame.headerImage}
+                  src={focusedGame.artImage || focusedGame.headerImage}
+                  fallbackSrc={focusedGame.headerImage}
                 />
-                <div className="focus-banner-overlay" />
-                <div className="focus-banner-title">
-                  <h3 className="focus-game-title" title={focusedGame.name}>
-                    {focusedGame.name}
-                  </h3>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }} className="tabular">
-                    Steam ID #{focusedGame.appId} ·{' '}
-                    {focusedGame.limitReached
-                      ? 'Reached hour target'
-                      : isGameRunning(focusedGame)
-                        ? 'Running now'
-                        : focusedGame.enabled
-                          ? 'Not running'
-                          : 'Paused'}
-                  </div>
+              </div>
+              <div className="focus-title">
+                <h3 className="focus-game-title" title={focusedGame.name}>
+                  {focusedGame.name}
+                </h3>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }} className="tabular">
+                  Steam ID #{focusedGame.appId} ·{' '}
+                  {focusedGame.limitReached
+                    ? 'Reached hour target'
+                    : isGameRunning(focusedGame)
+                      ? 'Running now'
+                      : focusedGame.enabled
+                        ? 'Not running'
+                        : 'Paused'}
                 </div>
               </div>
 
@@ -383,10 +395,12 @@ export function NowPlayingPage({
                     <div className="focus-totals">
                       <span>Today: {formatHoursShort(focusedToday)}</span>
                       <span>All-time: {formatHoursShort(focusedTotal)}</span>
+                      {focusedGame.startHours != null && <span>On Steam: {focusedProgress?.doneText}</span>}
+                      {focusedProgress?.leftText && <span>Left: {focusedProgress.leftText}</span>}
                     </div>
                   </div>
 
-                  <div className="ring-wrap" title={focusedLimitSec ? `${Math.round(focusedPct)}% of ${focusedGame.hourLimit}h limit` : 'No hour limit set'}>
+                  <div className="ring-wrap" title={focusedPct != null ? `${Math.round(focusedPct)}% of ${focusedProgress?.goalText}` : 'No hour limit set'}>
                     <svg viewBox="0 0 88 88">
                       <circle
                         cx="44"
@@ -411,10 +425,10 @@ export function NowPlayingPage({
                     </svg>
                     <div className="ring-center">
                       <span className="ring-main">
-                        {focusedLimitSec ? `${Math.round(focusedPct)}%` : '∞'}
+                        {focusedPct != null ? `${Math.round(focusedPct)}%` : '∞'}
                       </span>
                       <span className="ring-sub">
-                        {focusedLimitSec ? `of ${focusedGame.hourLimit}h` : 'no cap'}
+                        {focusedPct != null ? `of ${focusedProgress?.goalText}` : 'no cap'}
                       </span>
                     </div>
                   </div>
@@ -514,8 +528,8 @@ export function NowPlayingPage({
               {settings.games.map((g, idx) => {
                 const stat = hours.games[String(g.appId)];
                 const totalSec = stat?.totalSeconds || 0;
-                const limitSec = g.hourLimit ? g.hourLimit * 3600 : 12 * 3600;
-                const pct = Math.max(4, Math.min(100, (totalSec / limitSec) * 100));
+                const progress = getHourProgress(g, totalSec);
+                const pct = Math.max(4, Math.min(100, progress.pct ?? (totalSec / (12 * 3600)) * 100));
                 const color = g.limitReached ? 'var(--warn)' : TRACK_COLORS[idx % TRACK_COLORS.length];
 
                 return (
@@ -525,8 +539,8 @@ export function NowPlayingPage({
                         {g.name}
                       </div>
                       <div className="track-meta">
-                        {formatHoursShort(totalSec)}
-                        {g.hourLimit ? ` / ${g.hourLimit}h cap` : ' logged'}
+                        {progress.doneText}
+                        {progress.goalText ? ` / ${progress.goalText}` : ' logged'}
                       </div>
                     </div>
                     <div className="track-lane">

@@ -35,6 +35,10 @@ struct SteamSearchItem {
     name: String,
     tiny_image: String,
     header_image: String,
+    #[serde(default)]
+    art_image: String,
+    #[serde(default)]
+    hero_image: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -810,6 +814,8 @@ async fn search_steam_games(
             name,
             tiny_image,
             header_image,
+            art_image: String::new(),
+            hero_image: String::new(),
         });
     }
 
@@ -823,8 +829,16 @@ async fn lookup_steam_games(
     app_ids: Vec<u32>,
     runtime: State<'_, AppRuntime>,
 ) -> Result<Vec<SteamSearchItem>, String> {
-    let mut out = Vec::new();
-    for chunk in app_ids.chunks(4) {
+    // One request for all games, including sharper artwork
+    let mut out = fetch_store_items(&runtime.http, &app_ids)
+        .await
+        .unwrap_or_default();
+    // Fall back to the store page of each game that is still missing
+    let missing: Vec<u32> = app_ids
+        .into_iter()
+        .filter(|id| !out.iter().any(|item| item.app_id == *id))
+        .collect();
+    for chunk in missing.chunks(4) {
         let mut tasks = Vec::new();
         for &app_id in chunk {
             let http = runtime.http.clone();
@@ -855,6 +869,60 @@ async fn lookup_steam_games(
     Ok(out)
 }
 
+async fn fetch_store_items(http: &reqwest::Client, app_ids: &[u32]) -> Option<Vec<SteamSearchItem>> {
+    let ids: Vec<Value> = app_ids.iter().map(|id| json!({ "appid": id })).collect();
+    let input = json!({
+        "ids": ids,
+        "context": { "language": "english", "country_code": "US" },
+        "data_request": { "include_assets": true }
+    });
+    let resp: Value = http
+        .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+        .query(&[("input_json", input.to_string())])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    Some(parse_store_items(&resp))
+}
+
+fn parse_store_items(resp: &Value) -> Vec<SteamSearchItem> {
+    let items = resp["response"]["store_items"].as_array();
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let name = item["name"].as_str()?.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let assets = &item["assets"];
+            let url = |keys: &[&str]| -> String {
+                let format = assets["asset_url_format"].as_str().unwrap_or("");
+                let file = keys.iter().find_map(|k| assets[*k].as_str()).unwrap_or("");
+                if format.is_empty() || file.is_empty() {
+                    return String::new();
+                }
+                format!(
+                    "https://shared.fastly.steamstatic.com/store_item_assets/{}",
+                    format.replace("${FILENAME}", file)
+                )
+            };
+            Some(SteamSearchItem {
+                app_id: u32::try_from(item["appid"].as_u64()?).ok()?,
+                name,
+                tiny_image: String::new(),
+                header_image: url(&["header"]),
+                art_image: url(&["main_capsule_2x", "main_capsule", "header_2x"]),
+                hero_image: url(&["library_hero"]),
+            })
+        })
+        .collect()
+}
+
 fn parse_app_details(app_id: u32, resp: &Value) -> Option<SteamSearchItem> {
     let data = resp.get(app_id.to_string())?.get("data")?;
     let name = data.get("name")?.as_str()?.trim().to_string();
@@ -871,6 +939,8 @@ fn parse_app_details(app_id: u32, resp: &Value) -> Option<SteamSearchItem> {
         name,
         tiny_image: String::new(),
         header_image,
+        art_image: String::new(),
+        hero_image: String::new(),
     })
 }
 
@@ -1049,5 +1119,22 @@ mod tests {
         let ok = json!({"620": {"success": true, "data": {"name": "Portal 2", "header_image": "https://x/h.jpg"}}});
         assert_eq!(parse_app_details(620, &ok).unwrap().name, "Portal 2");
         assert!(parse_app_details(1, &json!({"1": {"success": false}})).is_none());
+    }
+
+    #[test]
+    fn picks_the_sharpest_artwork_and_skips_unknown_games() {
+        let resp = json!({"response": {"store_items": [
+            {"appid": 1, "name": "New", "assets": {"asset_url_format": "steam/apps/1/${FILENAME}?t=5",
+                "header": "header.jpg", "main_capsule_2x": "ab/c_2x.jpg", "main_capsule": "c.jpg", "library_hero": "hero.jpg"}},
+            {"appid": 2, "name": "Old", "assets": {"asset_url_format": "steam/apps/2/${FILENAME}", "header": "header.jpg", "main_capsule": "c.jpg"}},
+            {"appid": 3, "success": 42}
+        ]}});
+        let items = parse_store_items(&resp);
+        let base = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps";
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].art_image, format!("{base}/1/ab/c_2x.jpg?t=5"));
+        assert_eq!(items[0].hero_image, format!("{base}/1/hero.jpg?t=5"));
+        assert_eq!(items[1].art_image, format!("{base}/2/c.jpg"));
+        assert_eq!(items[1].hero_image, "");
     }
 }

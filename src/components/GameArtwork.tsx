@@ -4,6 +4,8 @@ interface GameArtworkProps {
   appId: number;
   name: string;
   src?: string;
+  /** Used when src cannot be loaded */
+  fallbackSrc?: string;
   className?: string;
   compact?: boolean;
 }
@@ -19,9 +21,10 @@ function getInitials(name: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-export function GameArtwork({ appId, name, src, className = '', compact = false }: GameArtworkProps) {
+export function GameArtwork({ appId, name, src, fallbackSrc, className = '', compact = false }: GameArtworkProps) {
   const candidates = [
     src,
+    fallbackSrc,
     `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`,
     `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg`,
     `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/capsule_616x353.jpg`,

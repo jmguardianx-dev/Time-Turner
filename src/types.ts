@@ -26,8 +26,16 @@ export interface ManagedGame {
   name: string;
   headerImage: string;
   enabled: boolean;
-  /** Optional per-game target cap in hours. null = unlimited. */
+  /** Sharper artwork for tiles; empty if Steam has none */
+  artImage?: string;
+  /** Wide artwork for the large banner */
+  heroImage?: string;
+  /** Hours to run, counted from limitFromHours. null = unlimited. */
   hourLimit: number | null;
+  /** Logged hours at the moment the limit was set. undefined = 0 */
+  limitFromHours?: number;
+  /** Hours on Steam that Time Turner did not log. undefined = the user has not entered their current hours */
+  startHours?: number;
   limitReached: boolean;
   limitReachedAt?: string;
   /** Whether the connected Steam account owns it. undefined = not checked yet. */
@@ -215,4 +223,6 @@ export interface SteamSearchItem {
   name: string;
   tinyImage: string;
   headerImage: string;
+  artImage?: string;
+  heroImage?: string;
 }

@@ -2,6 +2,16 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [2.2.0] — 2026-12-22
+
+Lets you aim for an exact number of hours per game, makes the running count clearer, and uses sharper artwork.
+
+- **Current and target hours:** In **Games & hours**, enter the hours Steam shows for a game now and the target you want. Time Turner shows the difference as you type, runs the game for that long, and stops it.
+- **Hours to run:** Prefer a simple limit? Type any number of hours, or use the − and + buttons to change it by half an hour.
+- **Clearer running count:** **Now playing** counts the games you chose. Games running only for trading cards are mentioned separately, so 2 chosen games no longer show as "17 games running".
+- **Sharper artwork:** Game pictures and the large banner use higher-resolution versions from Steam.
+- **Run again keeps your log:** Running a game again after it reaches its limit no longer clears its logged hours.
+
 ## [2.1.0] — 2026-12-22
 
 Makes Steam sign-in work from start to finish, always shows which account is connected, and uses existing ArchiSteamFarm files as they are.

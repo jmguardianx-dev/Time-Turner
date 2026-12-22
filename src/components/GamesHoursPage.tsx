@@ -1,6 +1,7 @@
-import { useEffect, useState, FormEvent } from 'react';
+import { useState, FormEvent } from 'react';
 import {
   Search,
+  Minus,
   Plus,
   Download,
   RotateCcw,
@@ -9,7 +10,7 @@ import {
   Play,
   Loader2,
 } from 'lucide-react';
-import { AppSettings, HoursStore, SteamSearchItem } from '../types';
+import { AppSettings, HoursStore, ManagedGame, SteamSearchItem } from '../types';
 import {
   MAX_SIMULTANEOUS_GAMES,
   formatClock,
@@ -20,6 +21,7 @@ import {
   todayKey,
 } from '../lib/defaults';
 import { errText, searchSteamGames } from '../lib/bridge';
+import { HourPlanField, editHourPlan, formatPlanHours, getHourPlan } from '../lib/hourPlan';
 import { OwnershipTag } from './ConfigSummary';
 import { GameArtwork } from './GameArtwork';
 
@@ -30,7 +32,7 @@ interface GamesHoursPageProps {
   onAddGame: (appId: number, name: string, headerImage: string) => void;
   onRemoveGame: (appId: number) => void;
   onToggleGame: (appId: number) => void;
-  onSetGameLimit: (appId: number, limitHours: number | null) => void;
+  onEditHourPlan: (appId: number, field: HourPlanField, value: number | null) => void;
   onResetGameHours: (appId: number) => void;
   onResetSessionAll: () => void;
   onExportCsv: () => void;
@@ -43,7 +45,7 @@ export function GamesHoursPage({
   onAddGame,
   onRemoveGame,
   onToggleGame,
-  onSetGameLimit,
+  onEditHourPlan,
   onResetGameHours,
   onResetSessionAll,
   onExportCsv,
@@ -191,9 +193,9 @@ export function GamesHoursPage({
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Hour limits & logged time</h2>
+            <h2 className="panel-title">Hours & targets</h2>
             <p className="panel-desc">
-              Every game tracks this session, today, and all-time hours. Set an optional hour limit and Time Turner stops that game automatically when it reaches the target.
+              Enter the hours Steam shows for a game now, then the target you want. Time Turner works out how long to run it and stops it there. You can also just set the hours to run.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
@@ -221,10 +223,10 @@ export function GamesHoursPage({
               <thead>
                 <tr>
                   <th>Game</th>
-                  <th>Session</th>
-                  <th>Today</th>
-                  <th>All-time</th>
-                  <th>Hour limit</th>
+                  <th>Logged here</th>
+                  <th>Current hours</th>
+                  <th>Target hours</th>
+                  <th>Hours to run</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -266,21 +268,18 @@ export function GamesHoursPage({
                           </div>
                         </div>
                       </td>
-                      <td className="tabular">{formatClock(sessionSec)}</td>
-                      <td className="tabular">{formatHoursShort(todaySec)}</td>
-                      <td className="tabular" style={{ fontWeight: 500 }}>
-                        {formatHoursShort(totalSec)}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <HourLimitInput
-                            label={`Hour limit in hours for ${game.name}`}
-                            value={game.hourLimit}
-                            onCommit={(limit) => onSetGameLimit(game.appId, limit)}
-                          />
-                          <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>h</span>
+                      <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 500 }} title="This session">
+                          {formatClock(sessionSec)}
                         </div>
+                        <div className="search-id">Today {formatHoursShort(todaySec)}</div>
+                        <div className="search-id">All-time {formatHoursShort(totalSec)}</div>
                       </td>
+                      <HourPlanCells
+                        game={game}
+                        loggedSeconds={totalSec}
+                        onEdit={(field, value) => onEditHourPlan(game.appId, field, value)}
+                      />
                       <td>
                         {game.limitReached ? (
                           <span className="status-pill warn">Limit reached</span>
@@ -330,39 +329,101 @@ export function GamesHoursPage({
   );
 }
 
-/** Applies the limit when typing is finished, so half-typed values like "0." or "1" (of "12") do nothing. */
-function HourLimitInput({
-  label,
-  value,
-  onCommit,
+/**
+ * Current hours, target and hours to run. Typing in one updates the others right away,
+ * but nothing is applied until typing is finished, so a half-typed "1" of "12" does nothing.
+ */
+function HourPlanCells({
+  game,
+  loggedSeconds,
+  onEdit,
 }: {
-  label: string;
-  value: number | null;
-  onCommit: (limit: number | null) => void;
+  game: ManagedGame;
+  loggedSeconds: number;
+  onEdit: (field: HourPlanField, value: number | null) => void;
 }) {
-  const [text, setText] = useState(value == null ? '' : String(value));
-  useEffect(() => setText(value == null ? '' : String(value)), [value]);
+  const [draft, setDraft] = useState<{ field: HourPlanField; text: string } | null>(null);
+
+  // undefined = not a usable number
+  const parse = (text: string): number | null | undefined => {
+    if (text.trim() === '') return null;
+    const num = Number(text);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  };
+  const parsed = draft ? parse(draft.text) : undefined;
+  // Zero hours to run means no limit
+  const typed = draft?.field === 'remaining' && parsed === 0 ? null : parsed;
+  const plan = getHourPlan(
+    draft && typed !== undefined ? editHourPlan(game, loggedSeconds, draft.field, typed) : game,
+    loggedSeconds
+  );
 
   const commit = () => {
-    const num = Number(text);
-    const next = text.trim() === '' ? null : Number.isFinite(num) && num > 0 ? num : value;
-    if (next !== value) onCommit(next);
-    setText(next == null ? '' : String(next));
+    if (draft && typed !== undefined) onEdit(draft.field, typed);
+    setDraft(null);
   };
 
+  const input = (field: HourPlanField, label: string, placeholder: string, disabled = false) => {
+    const value = plan[field];
+    return (
+      <input
+        type="number"
+        min={0}
+        step={0.5}
+        className="input tabular hour-input"
+        aria-label={`${label} for ${game.name}`}
+        placeholder={placeholder}
+        disabled={disabled}
+        title={disabled ? 'Enter your current hours first' : undefined}
+        value={draft?.field === field ? draft.text : value == null ? '' : formatPlanHours(Math.max(0, value))}
+        onChange={(e) => setDraft({ field, text: e.target.value })}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+      />
+    );
+  };
+
+  // Next half hour up or down: 7.3 becomes 7.5 or 7
+  const remaining = Math.max(0, plan.remaining ?? 0);
+  const up = Math.floor(remaining * 2 + 1.001) / 2;
+  const down = Math.ceil(remaining * 2 - 1.001) / 2;
+
   return (
-    <input
-      type="number"
-      min={0}
-      step="any"
-      className="input tabular"
-      aria-label={label}
-      style={{ width: 82, minHeight: 30, padding: '4px 8px' }}
-      placeholder="None"
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-    />
+    <>
+      <td>{input('current', 'Current hours', 'Enter')}</td>
+      <td>{input('target', 'Target hours', 'None', plan.current == null)}</td>
+      <td>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm btn-icon"
+            aria-label={`Half an hour less for ${game.name}`}
+            disabled={down <= 0}
+            onClick={() => onEdit('remaining', down)}
+          >
+            <Minus size={13} />
+          </button>
+          {input('remaining', 'Hours to run', 'No limit')}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm btn-icon"
+            aria-label={`Half an hour more for ${game.name}`}
+            onClick={() => onEdit('remaining', up)}
+          >
+            <Plus size={13} />
+          </button>
+        </div>
+        {plan.current != null && plan.target != null && plan.remaining != null && (
+          <div className={`hour-sum tabular ${plan.remaining <= 0 ? 'warn' : ''}`}>
+            {plan.remaining > 0
+              ? `${formatPlanHours(plan.target)} − ${formatPlanHours(plan.current)} = ${formatPlanHours(plan.remaining)}h`
+              : 'Target already reached'}
+          </div>
+        )}
+      </td>
+    </>
   );
 }

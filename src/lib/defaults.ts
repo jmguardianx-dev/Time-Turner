@@ -1,3 +1,4 @@
+import { getHourPlan } from './hourPlan';
 import {
   ActivityEvent,
   AppSettings,
@@ -463,7 +464,9 @@ export function buildHoursCsv(settings: AppSettings, hours: HoursStore): string 
     'This Session (Hours)',
     'Today (Hours)',
     'All-Time (Hours)',
-    'Target Limit (Hours)',
+    'Current on Steam (Hours)',
+    'Target (Hours)',
+    'Left to Run (Hours)',
     'Status',
     'Last Run',
   ];
@@ -479,14 +482,15 @@ export function buildHoursCsv(settings: AppSettings, hours: HoursStore): string 
     const session = formatDecimalHours(stat?.sessionSeconds || 0);
     const todayH = formatDecimalHours(stat?.dailySeconds?.[today] || 0);
     const total = formatDecimalHours(stat?.totalSeconds || 0);
-    const limit = managed?.hourLimit != null ? String(managed.hourLimit) : 'None';
+    const plan = managed ? getHourPlan(managed, stat?.totalSeconds || 0) : null;
+    const planHours = (value: number | null | undefined) => (value == null ? '' : Math.max(0, value).toFixed(2));
     const status = managed?.limitReached
       ? 'Limit reached'
       : managed?.enabled
         ? 'Active'
         : 'Stopped';
     const lastRun = stat?.lastRunAt ? new Date(stat.lastRunAt).toLocaleString() : 'Never';
-    return [name, String(appId), session, todayH, total, limit, status, lastRun]
+    return [name, String(appId), session, todayH, total, planHours(plan?.current), planHours(plan?.target), planHours(plan?.remaining), status, lastRun]
       .map(escapeCsv)
       .join(',');
   });
@@ -528,6 +532,7 @@ export function buildSamplePreviewData(): {
       headerImage: steamHeaderUrl(413150),
       enabled: true,
       hourLimit: 12,
+      startHours: 40,
       limitReached: false,
     },
     {

@@ -1,7 +1,7 @@
 {
   "name": "time-turner",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Time Turner — A calm, modern Windows desktop companion for ArchiSteamFarm.",
   "type": "module",
   "scripts": {

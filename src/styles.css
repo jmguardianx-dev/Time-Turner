@@ -563,7 +563,7 @@ a:focus-visible {
 .poster-art-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 460 / 215;
+  aspect-ratio: 616 / 353;
   background: var(--art-bg);
   overflow: hidden;
 }
@@ -635,25 +635,14 @@ a:focus-visible {
 .focus-banner {
   position: relative;
   width: 100%;
-  aspect-ratio: 460 / 160;
+  aspect-ratio: 616 / 270;
   background: var(--art-bg);
   overflow: hidden;
 }
 
-.focus-banner-overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 25%, var(--bg-surface-solid) 100%);
-  opacity: 0.92;
-}
+.focus-banner .game-art-img { object-position: center 20%; }
 
-.focus-banner-title {
-  position: absolute;
-  left: 20px;
-  right: 20px;
-  bottom: 12px;
-  z-index: 2;
-}
+.focus-title { padding: 14px 20px 0; }
 
 .focus-game-title {
   margin: 0;
@@ -2071,3 +2060,22 @@ a:focus-visible {
 
 .owned-tag.ok { color: var(--ok); }
 .owned-tag.warn { color: var(--warn); }
+
+/* Current / target / hours to run */
+.hour-input {
+  width: 88px;
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+.hour-input:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.hour-sum {
+  margin-top: 4px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hour-sum.warn { color: var(--warn); }

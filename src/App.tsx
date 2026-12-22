@@ -51,6 +51,7 @@ import {
   stopAsf,
 } from './lib/bridge';
 import { SignInMethod, loadConfigFolder, prepareConfigForStart, saveConfigFiles } from './lib/config';
+import { HourPlanField, editHourPlan, formatPlanHours, getHourPlan } from './lib/hourPlan';
 import {
   activeGameIds,
   combineWithCards,
@@ -152,6 +153,7 @@ export function App() {
   const lastGateRef = useRef<boolean | null>(null);
   const checkedOwnershipRef = useRef('');
   const nameLookupRef = useRef<Map<number, number>>(new Map());
+  const detailsLoadedRef = useRef<Set<number>>(new Set());
 
   const setSettings = useCallback((next: AppSettings | ((prev: AppSettings) => AppSettings)) => {
     settingsRef.current = typeof next === 'function' ? next(settingsRef.current) : next;
@@ -319,7 +321,7 @@ export function App() {
   // ── Real game names for the numbers found in settings files ───────────────────────────────────
 
   const applyGameDetails = useCallback(
-    (details: Array<{ appId: number; name?: string; headerImage?: string; owned?: boolean }>) => {
+    (details: Array<{ appId: number; name?: string; headerImage?: string; artImage?: string; heroImage?: string; owned?: boolean }>) => {
       const byId = new Map(details.map((d) => [d.appId, d]));
       setSettings((prev) => ({
         ...prev,
@@ -330,6 +332,8 @@ export function App() {
             ...g,
             name: d.name && hasPlaceholderName(g) ? d.name : g.name,
             headerImage: d.headerImage || g.headerImage,
+            artImage: d.artImage || g.artImage,
+            heroImage: d.heroImage || g.heroImage,
             owned: d.owned ?? g.owned,
           };
         }),
@@ -338,21 +342,25 @@ export function App() {
     [setSettings]
   );
 
-  const unnamedKey = settings.games.filter(hasPlaceholderName).map((g) => g.appId).join(',');
+  // Names and artwork are refreshed once per launch, because Steam moves its pictures from time to time
+  const unnamedCount = settings.games.filter(hasPlaceholderName).length;
+  const gameIdsKey = settings.games.map((g) => g.appId).join(',');
   useEffect(() => {
-    if (!hydrated || previewMode || !unnamedKey) return;
+    if (!hydrated || previewMode || !gameIdsKey) return;
     let cancelled = false;
     const run = async () => {
       const now = Date.now();
-      const ids = unnamedKey
+      const ids = gameIdsKey
         .split(',')
         .map(Number)
+        .filter((id) => !detailsLoadedRef.current.has(id))
         .filter((id) => now - (nameLookupRef.current.get(id) || 0) > MINUTE);
       if (ids.length === 0) return;
       ids.forEach((id) => nameLookupRef.current.set(id, now));
       setLookingUpNames(true);
       const found = await lookupSteamGames(ids).catch(() => []);
       setLookingUpNames(false);
+      found.filter((d) => d.artImage).forEach((d) => detailsLoadedRef.current.add(d.appId));
       if (found.length > 0) applyGameDetails(found);
     };
     run();
@@ -362,7 +370,7 @@ export function App() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [hydrated, previewMode, unnamedKey, applyGameDetails]);
+  }, [hydrated, previewMode, gameIdsKey, applyGameDetails]);
 
   /** Asks the signed-in account which of the listed games are in its library. */
   const checkOwnership = useCallback(async () => {
@@ -921,12 +929,16 @@ export function App() {
           totalSeconds: total,
           lastRunAt: nowIso,
         };
-        if (g.hourLimit != null && total >= g.hourLimit * 3600) hit.add(g.appId);
+        const { remaining } = getHourPlan(g, total);
+        if (remaining != null && remaining <= 0) hit.add(g.appId);
       }
       setHours((prev) => ({ ...prev, games }));
       if (hit.size === 0) return;
 
-      const names = running.filter((g) => hit.has(g.appId)).map((g) => `${g.name} (${g.hourLimit}h)`).join(', ');
+      const names = running.filter((g) => hit.has(g.appId)).map((g) => {
+          const { target } = getHourPlan(g, games[String(g.appId)].totalSeconds);
+          return `${g.name} (${formatPlanHours(target ?? g.hourLimit ?? 0)}h)`;
+        }).join(', ');
       setSettings((prev) => ({
         ...prev,
         games: prev.games.map((g) =>
@@ -1052,31 +1064,13 @@ export function App() {
     }
   };
 
-  const clearLoggedHours = (appId: number, includeToday: boolean) => {
-    const today = todayKey();
-    setHours((prev) => {
-      const stat = prev.games[String(appId)];
-      if (!stat) return prev;
-      return {
-        ...prev,
-        games: {
-          ...prev.games,
-          [String(appId)]: {
-            ...stat,
-            sessionSeconds: 0,
-            totalSeconds: 0,
-            dailySeconds: includeToday ? { ...stat.dailySeconds, [today]: 0 } : stat.dailySeconds,
-          },
-        },
-      };
-    });
-    persistHours();
-  };
+  const loggedSeconds = (appId: number) => hoursRef.current.games[String(appId)]?.totalSeconds || 0;
 
+  /** Runs the same number of hours again, on top of what was already logged. */
   const handleResetGameLimit = (appId: number) => {
-    clearLoggedHours(appId, false);
-    updateGame(appId, (g) => ({ ...g, enabled: true, limitReached: false, limitReachedAt: undefined }));
-    pushToast('Counting from zero again.', 'success');
+    const limitFromHours = loggedSeconds(appId) / 3600;
+    updateGame(appId, (g) => ({ ...g, hourLimit: g.hourLimit || null, limitFromHours, enabled: true, limitReached: false, limitReachedAt: undefined }));
+    pushToast('Running the same hours again.', 'success');
   };
 
   const handleToggleGame = (appId: number) => {
@@ -1091,18 +1085,36 @@ export function App() {
     pushToast(`${game.name} ${game.enabled ? 'paused' : 'active'}.`, 'info');
   };
 
-  const handleSetGameLimit = (appId: number, limitHours: number | null) => {
-    const total = hoursRef.current.games[String(appId)]?.totalSeconds || 0;
-    updateGame(appId, (g) => {
-      const reached = limitHours != null && total >= limitHours * 3600;
-      // Raising or removing the limit lets a game that was stopped by it continue
-      return { ...g, hourLimit: limitHours, enabled: g.limitReached && !reached ? true : g.enabled, limitReached: g.limitReached && reached };
-    });
+  const handleEditHourPlan = (appId: number, field: HourPlanField, value: number | null) => {
+    const game = settingsRef.current.games.find((g) => g.appId === appId);
+    if (!game) return;
+    const next = editHourPlan(game, loggedSeconds(appId), field, value);
+    updateGame(appId, () => next);
+    if (next.limitReached && !game.limitReached) {
+      pushToast(`${game.name} has already reached that target, so it is stopped.`, 'warn');
+    }
   };
 
   const handleResetGameHours = (appId: number) => {
-    clearLoggedHours(appId, true);
-    updateGame(appId, (g) => (g.limitReached ? { ...g, limitReached: false, enabled: true } : g));
+    const logged = loggedSeconds(appId) / 3600;
+    setHours((prev) => {
+      const stat = prev.games[String(appId)];
+      if (!stat) return prev;
+      const cleared = {
+        ...stat,
+        sessionSeconds: 0,
+        totalSeconds: 0,
+        dailySeconds: { ...stat.dailySeconds, [todayKey()]: 0 },
+      };
+      return { ...prev, games: { ...prev.games, [String(appId)]: cleared } };
+    });
+    persistHours();
+    updateGame(appId, (g) =>
+      g.startHours != null
+        ? // Only Time Turner's own log is cleared: the hours on Steam and the target stay the same
+          { ...g, startHours: g.startHours + logged, limitFromHours: (g.limitFromHours ?? 0) - logged }
+        : { ...g, limitFromHours: undefined, enabled: g.enabled || g.limitReached, limitReached: false }
+    );
     pushToast('Logged hours reset for that game.', 'info');
   };
 
@@ -1249,7 +1261,7 @@ export function App() {
       <div className="ambient-layer" aria-hidden="true">
         {focusedArtGame?.headerImage && (
           <img
-            src={focusedArtGame.headerImage}
+            src={focusedArtGame.heroImage || focusedArtGame.headerImage}
             alt=""
             className="ambient-img"
           />
@@ -1416,11 +1428,11 @@ export function App() {
           <GamesHoursPage
             settings={settings}
             hours={hours}
-            lookingUpNames={lookingUpNames}
+            lookingUpNames={lookingUpNames && unnamedCount > 0}
             onAddGame={handleAddGame}
             onRemoveGame={handleRemoveGame}
             onToggleGame={handleToggleGame}
-            onSetGameLimit={handleSetGameLimit}
+            onEditHourPlan={handleEditHourPlan}
             onResetGameHours={handleResetGameHours}
             onResetSessionAll={handleResetSessionAll}
             onExportCsv={handleExportCsv}
@@ -1436,7 +1448,7 @@ export function App() {
             settings={settings}
             asfInfo={asfInfo}
             configProblems={configProblems}
-            lookingUpNames={lookingUpNames}
+            lookingUpNames={lookingUpNames && unnamedCount > 0}
             bot={bot}
             signIn={signIn}
             accountName={accountName}
@@ -1465,7 +1477,7 @@ export function App() {
           settings={settings}
           asfInfo={asfInfo}
           configProblems={configProblems}
-          lookingUpNames={lookingUpNames}
+          lookingUpNames={lookingUpNames && unnamedCount > 0}
           signIn={signIn}
           bot={bot}
           accountName={accountName}
