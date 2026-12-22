@@ -50,7 +50,8 @@
 ### Key Features
 
 - **Switchable Simple & Technical Views** — Opens in the clean **Cinema Glass** Simple view by default (with a brief startup hourglass logo intro). Flip the toggle in the top bar anytime to inspect generated JSON files, raw activity logs, or run commands manually.
-- **Calm 4-Step First-Time Setup** — New installs open directly into a plain-English guided setup (and automatically spot existing ArchiSteamFarm folders with one-click **Use existing setup & open**). Updates from earlier versions skip straight into the app.
+- **Guided setup on first launch** — Opens by itself: get ArchiSteamFarm, sign in to Steam, see which account is connected.
+- **Uses your existing files** — If ArchiSteamFarm already has settings files, Time Turner loads them as they are and lists what is inside, with every game shown by name.
 - **Game Search & Automatic Cover Art** — Search Steam games by name (no hunting down numeric game IDs) and automatically view each game's official cover artwork in your active shelf, card-farming queue, and hour log.
 - **Run Playtime & Trading Cards Together** — Keep ArchiSteamFarm's full multi-game support (up to 32 games at once). Turn on **combined mode** to run your chosen playtime games and card-drop queue together in one session, or switch to cards-first whenever you prefer.
 - **Hour Tracking & Automatic Stop Limits** — Logs **This Session**, **Today**, and **All-Time** hours for every game, with a one-click **Save to Spreadsheet (CSV)** export. Set an optional hour limit per game: when a game reaches its target, Time Turner stops just that game while the others keep running (or optionally stops everything).
@@ -68,11 +69,11 @@
 2. Under **Assets**, download whichever file you prefer:
    - **`Time-Turner-vX.Y.Z-Setup.exe`** — installs Time Turner normally on Windows with its hourglass icon.
    - **`Time-Turner-vX.Y.Z-Portable.exe`** — runs directly without installing.
-3. Inside Time Turner, open **Account**:
-   - Click **Download latest ArchiSteamFarm** (or browse to your existing ArchiSteamFarm folder).
-   - Fill out the friendly form (or click **Import existing JSON**) and click **Generate & save JSON files**.
-   - Click **Start quietly** and approve Steam Guard on your phone if prompted.
-4. Open **Games & hours**, search for the games you want, set any optional hour limits, and press **Start / Apply**.
+3. Open Time Turner and follow the guide:
+   - Click **Download ArchiSteamFarm**, or choose the folder where you already have it.
+   - Sign in by scanning a code with the Steam phone app, or with your login name and password. If you already have settings files, check what was found and click **Connect with this setup**.
+   - When it says **You're connected**, your account name and picture are shown there and in the top bar.
+4. Open **Games & hours**, search for the games you want, set any optional hour limits. They start as soon as you are connected.
 
 > **Tip:** Before connecting Steam, you can click **Preview sample data** on the home screen to explore the layout, timers, and cover art safely with zero impact on your real saved files.
 

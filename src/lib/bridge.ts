@@ -8,7 +8,14 @@ import {
   HoursStore,
   SteamSearchItem,
 } from '../types';
-import { createDefaultSettings, createEmptyHoursStore, steamHeaderUrl } from './defaults';
+import { GUIDE_VERSION, createDefaultSettings, createEmptyHoursStore, steamHeaderUrl } from './defaults';
+
+/** Tauri rejects with plain strings, so `instanceof Error` alone would hide the real reason. */
+export function errText(err: unknown, fallback: string): string {
+  if (typeof err === 'string' && err.trim()) return err;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
 
 export function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -86,9 +93,13 @@ function mergeWithDefaults(partial: Partial<AppSettings>): AppSettings {
     ...partial,
     // Lock pure Dark Obsidian Cinema Glass across the whole app
     theme: 'dark',
-    // Existing installs from v1.0.0 / v1.0.1 won't have this flag — skip the first-time wizard on updates
+    // Earlier versions marked the guide as finished even when sign-in never worked, and their settings
+    // survive a reinstall — so show the guide once more for any file saved before this version.
     onboardingCompleted:
-      typeof partial.onboardingCompleted === 'boolean' ? partial.onboardingCompleted : true,
+      partial.guideVersion === GUIDE_VERSION && partial.onboardingCompleted === true,
+    guideVersion: GUIDE_VERSION,
+    linkedAccount: partial.linkedAccount || null,
+    configSync: { ...d.configSync, ...(partial.configSync || {}) },
     account: { ...d.account, ...(partial.account || {}) },
     schedule: { ...d.schedule, ...(partial.schedule || {}) },
     safety: { ...d.safety, ...(partial.safety || {}) },
@@ -127,12 +138,14 @@ export async function downloadAsf(customPath?: string): Promise<string> {
   });
 }
 
-export async function startAsf(customPath?: string): Promise<string> {
+/** `userRequested` clears ArchiSteamFarm's crash counter; automatic restarts must not. */
+export async function startAsf(customPath: string | undefined, userRequested: boolean): Promise<string> {
   if (!isTauriEnv()) {
     throw new Error('Starting ArchiSteamFarm is available inside the Windows desktop app.');
   }
   return invoke<string>('start_asf', {
     customPath: customPath && customPath.trim() ? customPath.trim() : null,
+    clearCrashGuard: userRequested,
   });
 }
 
@@ -142,6 +155,42 @@ export async function stopAsf(port: number, ipcPassword?: string): Promise<void>
     port,
     ipcPassword: ipcPassword || null,
   });
+}
+
+export async function isEngineRunning(): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  return invoke<boolean>('is_engine_running');
+}
+
+export async function findExistingAsf(): Promise<string[]> {
+  if (!isTauriEnv()) return [];
+  return invoke<string[]>('find_existing_asf');
+}
+
+export async function readAsfLogTail(customPath: string | undefined, lines = 120): Promise<string[]> {
+  if (!isTauriEnv()) return [];
+  return invoke<string[]>('read_asf_log_tail', {
+    customPath: customPath && customPath.trim() ? customPath.trim() : null,
+    lines,
+  });
+}
+
+export async function resetBotSession(customPath: string | undefined, botName: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke('reset_bot_session', {
+    customPath: customPath && customPath.trim() ? customPath.trim() : null,
+    botName,
+  });
+}
+
+export async function findSteamLogin(steamId: string): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>('find_steam_login', { steamId });
+}
+
+export async function lookupSteamGames(appIds: number[]): Promise<SteamSearchItem[]> {
+  if (!isTauriEnv() || appIds.length === 0) return [];
+  return invoke<SteamSearchItem[]>('lookup_steam_games', { appIds });
 }
 
 export async function sendAsfStdin(value: string): Promise<boolean> {
@@ -180,7 +229,8 @@ export async function asfRequest<T = unknown>(
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
   body?: unknown,
-  ipcPassword?: string
+  ipcPassword?: string,
+  timeoutSeconds?: number
 ): Promise<{ ok: boolean; status: number; data: { Success?: boolean; Message?: string; Result?: T } | null; raw: string }> {
   if (!isTauriEnv()) {
     throw new Error('Not running inside desktop app');
@@ -191,6 +241,7 @@ export async function asfRequest<T = unknown>(
     path,
     body: body !== undefined ? JSON.stringify(body) : null,
     ipcPassword: ipcPassword || null,
+    timeoutSeconds: timeoutSeconds ?? null,
   });
   let parsed: { Success?: boolean; Message?: string; Result?: T } | null = null;
   try {
@@ -321,4 +372,9 @@ export async function listenTrayActions(
 ): Promise<UnlistenFn | null> {
   if (!isTauriEnv()) return null;
   return listen<string>('tray-action', (event) => handler(event.payload));
+}
+
+export async function listenAppQuitting(handler: () => void): Promise<UnlistenFn | null> {
+  if (!isTauriEnv()) return null;
+  return listen('app-quitting', () => handler());
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Power,
   Terminal,
@@ -11,20 +11,18 @@ import {
 import {
   AppSettings,
   AsfBotSnapshot,
+  AsfCardGame,
   AsfFolderInfo,
   HoursStore,
   PageId,
 } from './types';
 import {
-  applyImportedBotJson,
-  applyImportedGlobalJson,
-  buildBotConfigObject,
-  buildGlobalConfigObject,
   buildHoursCsv,
   buildSamplePreviewData,
   createDefaultSettings,
   createEmptyHoursStore,
   evaluateSchedule,
+  hasPlaceholderName,
   makeEvent,
   todayKey,
 } from './lib/defaults';
@@ -32,21 +30,35 @@ import {
   asfRequest,
   detectAsf,
   downloadAsf,
+  errText,
+  findExistingAsf,
+  findSteamLogin,
+  isEngineRunning,
   isTauriEnv,
+  listenAppQuitting,
   listenTrayActions,
   loadHours,
   loadSettings,
+  lookupSteamGames,
   notifyUser,
   quitDesktopApp,
-  readAsfConfigFile,
+  readAsfLogTail,
   saveHours,
   saveSettings,
   saveTextWithDialog,
   sendAsfStdin,
   startAsf,
   stopAsf,
-  writeAsfConfigFile,
 } from './lib/bridge';
+import { SignInMethod, loadConfigFolder, prepareConfigForStart, saveConfigFiles } from './lib/config';
+import {
+  activeGameIds,
+  combineWithCards,
+  evaluateRunGate,
+  parseOwnsReply,
+  playbackKey,
+} from './lib/playback';
+import { avatarUrl, deriveSignIn, explainLogs, linesSince } from './lib/signin';
 import { NowPlayingPage } from './components/NowPlayingPage';
 import { GamesHoursPage } from './components/GamesHoursPage';
 import { RulesSchedulePage } from './components/RulesSchedulePage';
@@ -62,23 +74,102 @@ interface ToastItem {
   message: string;
 }
 
+/** What Time Turner last told ArchiSteamFarm to run. */
+interface PlaybackState {
+  key: string;
+  phase: 'none' | 'scanning' | 'cards' | 'games' | 'paused';
+  phaseSince: number;
+  /** Last moment ArchiSteamFarm was seen farming cards */
+  lastFarmingAt: number;
+  cardQueue: AsfCardGame[];
+}
+
+const IDLE_PLAYBACK: PlaybackState = {
+  key: '',
+  phase: 'none',
+  phaseSince: 0,
+  lastFarmingAt: 0,
+  cardQueue: [],
+};
+
+const MINUTE = 60_000;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const isTypedPrompt = (type: number) => [1, 3, 5, 7, 8].includes(type);
+
 export function App() {
-  const [settings, setSettings] = useState<AppSettings>(createDefaultSettings);
-  const [hours, setHours] = useState<HoursStore>(createEmptyHoursStore);
+  const [settings, setSettingsState] = useState<AppSettings>(createDefaultSettings);
+  const [hours, setHoursState] = useState<HoursStore>(createEmptyHoursStore);
   const [hydrated, setHydrated] = useState(false);
 
   const [page, setPage] = useState<PageId>('now');
   const [asfInfo, setAsfInfo] = useState<AsfFolderInfo | null>(null);
+  const [configProblems, setConfigProblems] = useState<string[]>([]);
   const [bot, setBot] = useState<AsfBotSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
+  const [engineRunning, setEngineRunning] = useState(false);
+  const [engineError, setEngineError] = useState('');
+  const [waitingForPhone, setWaitingForPhone] = useState(false);
   const [pausedByUser, setPausedByUser] = useState(false);
+  const [runningIds, setRunningIds] = useState<number[]>([]);
+  const [cardQueue, setCardQueue] = useState<AsfCardGame[]>([]);
+  const [lookingUpNames, setLookingUpNames] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
+  const [logsSince, setLogsSince] = useState<Date | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [selectedAppId, setSelectedAppId] = useState<number | null>(null);
   const [showWizard, setShowWizard] = useState(false);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
   const [splashMinDone, setSplashMinDone] = useState(false);
   const [splashRemoved, setSplashRemoved] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const backupBeforePreview = useRef<{ settings: AppSettings; hours: HoursStore } | null>(null);
+  const contentScrollRef = useRef<HTMLElement | null>(null);
+
+  // Mirrors of state for code that runs from timers and must always see the newest value
+  const settingsRef = useRef(settings);
+  const hoursRef = useRef(hours);
+  const botRef = useRef(bot);
+  const connectedRef = useRef(connected);
+  const pausedRef = useRef(pausedByUser);
+  const previewRef = useRef(previewMode);
+  const runningIdsRef = useRef<number[]>([]);
+  const playbackRef = useRef<PlaybackState>(IDLE_PLAYBACK);
+
+  const engineWantedRef = useRef(false);
+  const engineBusyRef = useRef(false);
+  const playbackBusyRef = useRef(false);
+  const authBusyRef = useRef(false);
+  const missedPollsRef = useRef(0);
+  const autoRestartsRef = useRef<number[]>([]);
+  const snapshotAtRef = useRef(0);
+  const lastSendAtRef = useRef(0);
+  const signInMethodRef = useRef<SignInMethod | null>(null);
+  const phoneAnswerRef = useRef<'Y' | 'N'>('Y');
+  const nudgedBotRef = useRef(false);
+  const wasLoggedOnRef = useRef(false);
+  const lastAuthPromptRef = useRef(0);
+  const lastGateRef = useRef<boolean | null>(null);
+  const checkedOwnershipRef = useRef('');
+  const nameLookupRef = useRef<Map<number, number>>(new Map());
+
+  const setSettings = useCallback((next: AppSettings | ((prev: AppSettings) => AppSettings)) => {
+    settingsRef.current = typeof next === 'function' ? next(settingsRef.current) : next;
+    setSettingsState(settingsRef.current);
+  }, []);
+  const setHours = useCallback((next: HoursStore | ((prev: HoursStore) => HoursStore)) => {
+    hoursRef.current = typeof next === 'function' ? next(hoursRef.current) : next;
+    setHoursState(hoursRef.current);
+  }, []);
+  const setPaused = useCallback((value: boolean) => {
+    pausedRef.current = value;
+    setPausedByUser(value);
+  }, []);
+  const setPlaying = useCallback((ids: number[]) => {
+    if (ids.join() === runningIdsRef.current.join()) return;
+    runningIdsRef.current = ids;
+    setRunningIds(ids);
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setSplashMinDone(true), 1050);
@@ -92,19 +183,6 @@ export function App() {
     }
   }, [hydrated, splashMinDone]);
 
-  const backupBeforePreview = useRef<{ settings: AppSettings; hours: HoursStore } | null>(null);
-  const contentScrollRef = useRef<HTMLElement | null>(null);
-  const settingsRef = useRef(settings);
-  const hoursRef = useRef(hours);
-  const botRef = useRef(bot);
-  const lastAuthPromptRef = useRef<number>(0);
-  const lastScheduleStateRef = useRef<boolean | null>(null);
-  const saveTickCounter = useRef(0);
-
-  settingsRef.current = settings;
-  hoursRef.current = hours;
-  botRef.current = bot;
-
   useEffect(() => {
     if (contentScrollRef.current) {
       contentScrollRef.current.scrollTop = 0;
@@ -117,7 +195,7 @@ export function App() {
       setToasts((prev) => [...prev.slice(-3), { id, level, message }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
+      }, level === 'error' ? 8000 : 4200);
     },
     []
   );
@@ -127,80 +205,65 @@ export function App() {
       ...prev,
       events: [makeEvent(level, message), ...prev.events].slice(0, 120),
     }));
+  }, [setHours]);
+
+  const persistHours = useCallback(() => {
+    if (!previewRef.current) saveHours(hoursRef.current).catch(() => {});
   }, []);
 
-  const loadExistingFromFolder = useCallback(
-    async (customFolder: string, baseSettings: AppSettings): Promise<{ info: AsfFolderInfo; settings: AppSettings; loadedExisting: boolean }> => {
-      const info = await detectAsf(customFolder);
-      setAsfInfo(info);
-      let next = baseSettings;
-      let loadedExisting = false;
-
-      if (info.globalConfigExists) {
-        try {
-          const rawGlobal = await readAsfConfigFile(customFolder, 'ASF.json');
-          if (rawGlobal) {
-            const parsed = JSON.parse(rawGlobal);
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              next = applyImportedGlobalJson(next, parsed as Record<string, unknown>);
-              loadedExisting = true;
-            }
-          }
-        } catch {
-          // Leave existing file untouched if unreadable
-        }
+  /** Calls ArchiSteamFarm and turns every kind of failure into a readable error. */
+  const api = useCallback(
+    async <T,>(method: 'GET' | 'POST', path: string, body?: unknown, timeoutSeconds?: number): Promise<T | undefined> => {
+      const { ipcPort, ipcPassword } = settingsRef.current.account;
+      const res = await asfRequest<T>(ipcPort, method, path, body, ipcPassword, timeoutSeconds);
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('ArchiSteamFarm refused the local control password. Check it in Account → Optional.');
       }
-
-      if (info.botConfigs.length > 0) {
-        const preferred =
-          info.botConfigs.find(
-            (n) => n.toLowerCase() === (next.account.botName || '').toLowerCase()
-          ) || info.botConfigs[0];
-        try {
-          const rawBot = await readAsfConfigFile(customFolder, `${preferred}.json`);
-          if (rawBot) {
-            const parsed = JSON.parse(rawBot);
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              next = applyImportedBotJson(next, parsed as Record<string, unknown>, preferred);
-              loadedExisting = true;
-            }
-          }
-        } catch {
-          // Leave existing file untouched if unreadable
-        }
+      if (!res.ok || res.data?.Success === false) {
+        throw new Error(res.data?.Message || `ArchiSteamFarm answered with error ${res.status}.`);
       }
-
-      return { info, settings: next, loadedExisting };
+      return res.data?.Result;
     },
     []
   );
 
-  // Load saved data once on startup
+  const botPath = (action: string) =>
+    `/Api/Bot/${encodeURIComponent(botRef.current?.BotName || settingsRef.current.account.botName || 'MainAccount')}/${action}`;
+
+  // ── Loading saved data and the existing ArchiSteamFarm files ──────────────────────────────────
+
   useEffect(() => {
     (async () => {
       const [s, h] = await Promise.all([loadSettings(), loadHours()]);
-      // Always open in the locked Cinema Glass Simple view on launch
-      let nextSettings: AppSettings = { ...s, theme: 'dark', viewMode: 'simple' };
+      let next: AppSettings = { ...s, theme: 'dark', viewMode: 'simple' };
       if (isTauriEnv()) {
         try {
-          const result = await loadExistingFromFolder(s.account.asfFolder, nextSettings);
-          if (result.loadedExisting) {
-            // Load existing ASF settings first without modifying files
-            if (!s.onboardingCompleted || s.games.length === 0) {
-              nextSettings = { ...result.settings, theme: 'dark', viewMode: 'simple' };
+          let loaded = await loadConfigFolder(next.account.asfFolder, next);
+          // Nothing in the default folder: maybe ArchiSteamFarm already lives somewhere else on this PC
+          if (!next.account.asfFolder && loaded.info.botConfigs.length === 0 && !next.onboardingCompleted) {
+            const [elsewhere] = await findExistingAsf().catch(() => []);
+            if (elsewhere) {
+              next = { ...next, account: { ...next.account, asfFolder: elsewhere } };
+              loaded = await loadConfigFolder(elsewhere, next);
             }
           }
+          next = loaded.settings;
+          setAsfInfo(loaded.info);
+          setConfigProblems(loaded.problems);
         } catch {
-          // Ignore initial detect errors
+          // The folder cannot be read; the guide offers to download or choose another one
         }
       }
-      setSettings(nextSettings);
-      setHours(h);
+      setSettings(next);
+      setPaused(next.safety.farmingPausedByDefault);
+      // "This session" means since Time Turner was opened
+      const games: HoursStore['games'] = {};
+      for (const [k, v] of Object.entries(h.games)) games[k] = { ...v, sessionSeconds: 0 };
+      setHours({ ...h, games });
       setHydrated(true);
     })();
-  }, [loadExistingFromFolder]);
+  }, [setSettings, setHours, setPaused]);
 
-  // Lock pure Dark Obsidian Cinema Glass theme across the entire app
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'dark');
   }, []);
@@ -211,683 +274,905 @@ export function App() {
     saveSettings(settings).catch(() => {});
   }, [settings, hydrated, previewMode]);
 
-  // Persist hours helper
-  const persistHoursNow = useCallback(
-    (nextHours: HoursStore) => {
-      if (previewMode) return;
-      saveHours(nextHours).catch(() => {});
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = setInterval(persistHours, 15_000);
+    return () => clearInterval(timer);
+  }, [hydrated, persistHours]);
+
+  const refreshAsfFolder = useCallback(
+    async (overrideFolder?: string, forceImport = false) => {
+      if (!isTauriEnv()) return;
+      try {
+        if (overrideFolder !== undefined) {
+          setSettings((p) => ({ ...p, account: { ...p.account, asfFolder: overrideFolder } }));
+        }
+        const loaded = await loadConfigFolder(
+          settingsRef.current.account.asfFolder,
+          settingsRef.current,
+          forceImport
+        );
+        setAsfInfo(loaded.info);
+        setConfigProblems(loaded.problems);
+        setSettings(loaded.settings);
+        if (loaded.problems.length > 0) {
+          pushToast(loaded.problems[0], 'error');
+        } else if (loaded.imported.length > 0) {
+          const msg = `Loaded ${loaded.imported.join(' and ')} from your ArchiSteamFarm folder.`;
+          pushToast(msg, 'success');
+          logEvent('info', msg);
+        } else if (forceImport) {
+          pushToast('No settings files were found in that folder.', 'info');
+        }
+      } catch (err) {
+        pushToast(errText(err, 'Could not read that folder.'), 'error');
+      }
     },
-    [previewMode]
+    [setSettings, pushToast, logEvent]
   );
 
-  const refreshAsfFolder = useCallback(async (overrideFolder?: string, forceImport = false) => {
-    if (!isTauriEnv()) return;
-    try {
-      const targetFolder = overrideFolder ?? settingsRef.current.account.asfFolder;
-      const result = await loadExistingFromFolder(targetFolder, settingsRef.current);
-      if (result.loadedExisting && (forceImport || overrideFolder !== undefined)) {
-        setSettings(result.settings);
-        const foundName = result.info.botConfigs[0];
-        pushToast(
-          foundName
-            ? `Loaded existing setup (${foundName}.json) without modifying your files.`
-            : 'Loaded existing ASF.json without modifying your files.',
-          'success'
-        );
-        logEvent('info', 'Detected and loaded existing ArchiSteamFarm settings.');
-      }
-    } catch {
-      // Ignore
-    }
-  }, [loadExistingFromFolder, pushToast, logEvent]);
+  const handleSelectBot = (botName: string) => {
+    setSettings((p) => ({ ...p, account: { ...p.account, botName, steamLogin: '', steamPassword: '' } }));
+    refreshAsfFolder(undefined, true);
+  };
 
-  const refreshLogs = useCallback(async () => {
-    if (previewMode) return;
-    if (!isTauriEnv()) return;
+  // ── Real game names for the numbers found in settings files ───────────────────────────────────
+
+  const applyGameDetails = useCallback(
+    (details: Array<{ appId: number; name?: string; headerImage?: string; owned?: boolean }>) => {
+      const byId = new Map(details.map((d) => [d.appId, d]));
+      setSettings((prev) => ({
+        ...prev,
+        games: prev.games.map((g) => {
+          const d = byId.get(g.appId);
+          if (!d) return g;
+          return {
+            ...g,
+            name: d.name && hasPlaceholderName(g) ? d.name : g.name,
+            headerImage: d.headerImage || g.headerImage,
+            owned: d.owned ?? g.owned,
+          };
+        }),
+      }));
+    },
+    [setSettings]
+  );
+
+  const unnamedKey = settings.games.filter(hasPlaceholderName).map((g) => g.appId).join(',');
+  useEffect(() => {
+    if (!hydrated || previewMode || !unnamedKey) return;
+    let cancelled = false;
+    const run = async () => {
+      const now = Date.now();
+      const ids = unnamedKey
+        .split(',')
+        .map(Number)
+        .filter((id) => now - (nameLookupRef.current.get(id) || 0) > MINUTE);
+      if (ids.length === 0) return;
+      ids.forEach((id) => nameLookupRef.current.set(id, now));
+      setLookingUpNames(true);
+      const found = await lookupSteamGames(ids).catch(() => []);
+      setLookingUpNames(false);
+      if (found.length > 0) applyGameDetails(found);
+    };
+    run();
+    // Keep trying quietly, for example when the PC was offline at first
+    const timer = setInterval(() => !cancelled && run(), 75_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hydrated, previewMode, unnamedKey, applyGameDetails]);
+
+  /** Asks the signed-in account which of the listed games are in its library. */
+  const checkOwnership = useCallback(async () => {
+    const snap = botRef.current;
+    const ids = settingsRef.current.games.map((g) => g.appId);
+    const key = `${snap?.s_SteamID}:${ids.join(',')}`;
+    if (!snap || ids.length === 0 || checkedOwnershipRef.current === key) return;
+    checkedOwnershipRef.current = key;
     try {
-      const res = await asfRequest<{ Content?: string[] }>(
-        settingsRef.current.account.ipcPort,
-        'GET',
-        '/Api/NLog/File?count=120',
-        undefined,
-        settingsRef.current.account.ipcPassword
+      const reply = await api<string>(
+        'POST',
+        '/Api/Command',
+        { Command: `owns ${snap.BotName} ${ids.map((id) => `app/${id}`).join(',')}` },
+        30
       );
-      if (res.ok && res.data?.Result?.Content) {
-        setLogs(res.data.Result.Content);
-      }
+      applyGameDetails(parseOwnsReply(reply || ''));
     } catch {
-      // Ignore if offline
+      checkedOwnershipRef.current = '';
     }
-  }, [previewMode]);
+  }, [api, applyGameDetails]);
 
-  const sendActiveGamesCommand = useCallback(
-    async (gamesList: AppSettings['games']) => {
-      if (!isTauriEnv() || previewMode || !connected) return;
+  // ── Running games ─────────────────────────────────────────────────────────────────────────────
+
+  const sendPlay = useCallback(
+    async (botName: string, ids: number[]) => {
+      const reply = await api<string>('POST', '/Api/Command', { Command: `play ${botName} ${ids.join(',')}` }, 60);
+      // The command itself always "succeeds"; make sure the account was really able to take it
+      if (reply && /not connected|isn't connected/i.test(reply)) throw new Error(reply);
+    },
+    [api]
+  );
+
+  const stopAllGames = useCallback(
+    async (snap: AsfBotSnapshot) => {
+      const idle = snap.BotConfig?.GamesPlayedWhileIdle;
+      if (Array.isArray(idle) && idle.length > 0) {
+        // A lasting pause would go straight back to the games listed in the settings file.
+        // Only a temporary pause makes ArchiSteamFarm play nothing at all.
+        await api('POST', botPath('Resume'), undefined, 60);
+        await api('POST', botPath('Pause'), { Permanent: false, ResumeInSeconds: 0 }, 60);
+      } else {
+        // Answers with an error when already paused, which is fine
+        await api('POST', botPath('Pause'), { Permanent: true, ResumeInSeconds: 0 }, 60).catch(() => {});
+        await api('POST', '/Api/Command', { Command: `reset ${snap.BotName}` }, 60);
+      }
+    },
+    [api]
+  );
+
+  /**
+   * Compares what should be running with what ArchiSteamFarm was last told, and sends instructions only
+   * when they differ. Called after every status check, so it also recovers after reconnects.
+   */
+  const syncPlayback = useCallback(async () => {
+    const snap = botRef.current;
+    if (previewRef.current || playbackBusyRef.current || engineBusyRef.current) return;
+
+    if (!connectedRef.current || !snap || !snap.IsConnectedAndLoggedOn || snap.RequiredInput !== 0) {
+      playbackRef.current = { ...IDLE_PLAYBACK, cardQueue: playbackRef.current.cardQueue };
+      setPlaying([]);
+      return;
+    }
+    if (snap.IsPlayingPossible === false) {
+      // The user is playing on another device. Start over once the account is free again.
+      playbackRef.current = { ...IDLE_PLAYBACK, cardQueue: playbackRef.current.cardQueue };
+      setPlaying([]);
+      return;
+    }
+
+    playbackBusyRef.current = true;
+    try {
       const s = settingsRef.current;
-      const botName = botRef.current?.BotName || s.account.botName || 'MainAccount';
-      if (s.mode === 'cards') {
-        await asfRequest(
-          s.account.ipcPort,
-          'POST',
-          '/Api/Command',
-          { Command: `resume ${botName}` },
-          s.account.ipcPassword
-        ).catch(() => {});
+      const paused = pausedRef.current || !evaluateRunGate(s, hoursRef.current).allowed;
+      const key = playbackKey(s, paused);
+      const ids = activeGameIds(s);
+      const farmer = snap.CardsFarmer;
+      const farming = Boolean(farmer?.NowFarming);
+      const now = Date.now();
+      let st = playbackRef.current;
+      const enter = (phase: PlaybackState['phase'], queue = st.cardQueue) => {
+        st = { key, phase, phaseSince: Date.now(), lastFarmingAt: 0, cardQueue: queue };
+        playbackRef.current = st;
+        setCardQueue(queue);
+      };
+      const resumeCards = () => api('POST', botPath('Resume'), undefined, 90);
+
+      if (paused) {
+        if (st.key !== key || (farmer && !farmer.Paused && now - st.phaseSince > 20_000)) {
+          await stopAllGames(snap);
+          enter('paused');
+        }
+        setPlaying([]);
         return;
       }
 
-      const activeIds = gamesList
-        .filter((g) => g.enabled && !g.limitReached)
-        .map((g) => g.appId);
+      const wantsScan = s.mode === 'both' && s.runCardsAndGamesTogether;
+      const wantsCardsFirst = s.mode === 'both' && !s.runCardsAndGamesTogether;
 
-      // Combine chosen playtime games + trading card queue games in one Steam session
-      if (s.mode === 'both' && s.runCardsAndGamesTogether) {
-        const cardQueue = botRef.current?.CardsFarmer?.GamesToFarm || [];
-        for (const cg of cardQueue) {
-          if (cg.AppID > 0 && !activeIds.includes(cg.AppID)) {
-            activeIds.push(cg.AppID);
-          }
+      if (st.key !== key) {
+        const cardsKnown = st.key.startsWith('together:') && st.phase === 'games';
+        if (s.mode === 'chosen' || (wantsScan && cardsKnown)) {
+          // Only the list of games changed: no need to look for cards again
+          const list = wantsScan ? combineWithCards(ids, st.cardQueue) : ids;
+          if (list.length > 0) await sendPlay(snap.BotName, list);
+          else await stopAllGames(snap);
+          const since = st.phaseSince;
+          enter('games', wantsScan ? st.cardQueue : []);
+          if (cardsKnown) st.phaseSince = since;
+        } else if (wantsCardsFirst && st.key.startsWith('cards-first:') && st.phase === 'games') {
+          const since = st.phaseSince;
+          if (ids.length > 0) await sendPlay(snap.BotName, ids);
+          else await stopAllGames(snap);
+          enter('games', []);
+          st.phaseSince = since;
+        } else if (wantsCardsFirst && st.phase === 'cards' && st.key.startsWith('cards-first:')) {
+          playbackRef.current = st = { ...st, key };
+        } else {
+          await resumeCards();
+          enter(wantsScan ? 'scanning' : 'cards', []);
         }
+      } else if (st.phase === 'scanning') {
+        const queue = farmer?.GamesToFarm || [];
+        const waited = now - st.phaseSince;
+        if (farming || waited > 90_000 || (waited > 45_000 && queue.length === 0)) {
+          const list = combineWithCards(ids, queue);
+          if (list.length > 0) await sendPlay(snap.BotName, list);
+          else await stopAllGames(snap);
+          enter('games', queue);
+        }
+      } else if (st.phase === 'cards') {
+        if (farming) st.lastFarmingAt = now;
+        const quietSince = Math.max(st.phaseSince, st.lastFarmingAt);
+        const queueEmpty = (farmer?.GamesToFarm || []).length === 0;
+        if (wantsCardsFirst && !farming && queueEmpty && now - quietSince > 90_000 && ids.length > 0) {
+          await sendPlay(snap.BotName, ids);
+          enter('games', []);
+          logEvent('info', 'No trading cards left to collect. Running your chosen games now.');
+        }
+      } else if (
+        (wantsScan && now - st.phaseSince > 60 * MINUTE) ||
+        (wantsCardsFirst && now - st.phaseSince > 8 * 60 * MINUTE)
+      ) {
+        // Look again: cards were collected, or new games were bought
+        await resumeCards();
+        enter(wantsScan ? 'scanning' : 'cards', []);
       }
 
-      const capped = activeIds.slice(0, 32);
-      const cmd = capped.length > 0 ? `play ${botName} ${capped.join(',')}` : `reset ${botName}`;
-      await asfRequest(
-        s.account.ipcPort,
-        'POST',
-        '/Api/Command',
-        { Command: cmd },
-        s.account.ipcPassword
-      ).catch(() => {});
+      if (st.phase === 'games') {
+        setPlaying(wantsScan ? combineWithCards(ids, st.cardQueue) : ids);
+      } else {
+        setPlaying((botRef.current?.CardsFarmer?.CurrentGamesFarming || []).map((g) => g.AppID));
+      }
+    } catch (err) {
+      // Forget the state so the next status check tries again
+      if (playbackRef.current.key !== '') {
+        logEvent('warn', errText(err, 'ArchiSteamFarm did not accept the change. Trying again.'));
+      }
+      playbackRef.current = { ...IDLE_PLAYBACK };
+      setPlaying([]);
+    } finally {
+      playbackBusyRef.current = false;
+    }
+  }, [api, sendPlay, stopAllGames, setPlaying, logEvent]);
+
+  // Apply changes to games, mode or schedule right away instead of waiting for the next status check
+  const wantedKey = playbackKey(settings, pausedByUser || !evaluateRunGate(settings, hours).allowed);
+  useEffect(() => {
+    if (hydrated) syncPlayback();
+  }, [hydrated, wantedKey, syncPlayback]);
+
+  // ── Starting and stopping the engine ──────────────────────────────────────────────────────────
+
+  const resetConnection = useCallback(() => {
+    connectedRef.current = false;
+    botRef.current = null;
+    wasLoggedOnRef.current = false;
+    playbackRef.current = IDLE_PLAYBACK;
+    missedPollsRef.current = 0;
+    nudgedBotRef.current = false;
+    setConnected(false);
+    setBot(null);
+    setPlaying([]);
+    setWaitingForPhone(false);
+  }, [setPlaying]);
+
+  const stopEngine = useCallback(async () => {
+    engineWantedRef.current = false;
+    const { ipcPort, ipcPassword } = settingsRef.current.account;
+    await stopAsf(ipcPort, ipcPassword);
+    setEngineRunning(false);
+    resetConnection();
+  }, [resetConnection]);
+
+  /**
+   * Starts the engine. Without a method the existing files are used exactly as they are; with a method
+   * the user is signing in anew. Returns whether the engine is running afterwards.
+   */
+  const handleStartAsf = async (method?: SignInMethod): Promise<boolean> => {
+    if (engineBusyRef.current) return false;
+    engineBusyRef.current = true;
+    try {
+      const info = await detectAsf(settingsRef.current.account.asfFolder);
+      setAsfInfo(info);
+      const alreadyRunning = connectedRef.current || info.processRunning;
+      if (alreadyRunning && !method) {
+        setEngineError('');
+        engineWantedRef.current = info.processRunning;
+        if (botRef.current && !botRef.current.KeepRunning) await api('POST', botPath('Start'));
+        return true;
+      }
+      if (!info.installed) {
+        pushToast('ArchiSteamFarm is not installed yet. Download it first.', 'warn');
+        return false;
+      }
+      if (alreadyRunning) await stopEngine();
+
+      const prepared = await prepareConfigForStart(settingsRef.current, info, method);
+      setSettings(prepared.settings);
+      if (prepared.changed.length > 0) {
+        logEvent('info', `Updated ${prepared.changed.join(' and ')} for sign-in (backup kept).`);
+      }
+
+      resetConnection();
+      setEngineError('');
+      setLogs([]);
+      setLogsSince(new Date());
+      signInMethodRef.current = method ?? null;
+      phoneAnswerRef.current = 'Y';
+      autoRestartsRef.current = [];
+      checkedOwnershipRef.current = '';
+      await startAsf(settingsRef.current.account.asfFolder, true);
+      engineWantedRef.current = true;
+      setEngineRunning(true);
+      setAsfInfo(await detectAsf(settingsRef.current.account.asfFolder));
+      logEvent('info', 'Started ArchiSteamFarm.');
+      return true;
+    } catch (err) {
+      const msg = errText(err, 'Could not start ArchiSteamFarm.');
+      setEngineError(msg);
+      pushToast(msg, 'error');
+      logEvent('error', msg);
+      return false;
+    } finally {
+      engineBusyRef.current = false;
+    }
+  };
+
+  const handleStopEngine = async () => {
+    if (engineBusyRef.current) return;
+    engineBusyRef.current = true;
+    try {
+      await stopEngine();
+      setEngineError('');
+      persistHours();
+      logEvent('info', 'Disconnected from Steam and stopped ArchiSteamFarm.');
+      pushToast('Disconnected from Steam.', 'info');
+    } catch (err) {
+      pushToast(errText(err, 'Could not stop ArchiSteamFarm.'), 'error');
+    } finally {
+      engineBusyRef.current = false;
+    }
+  };
+
+  /** The engine is gone although it should be running: restart it, or explain why it stopped. */
+  const handleEngineLost = useCallback(async () => {
+    if (engineBusyRef.current) return;
+    engineBusyRef.current = true;
+    try {
+      const s = settingsRef.current;
+      setEngineRunning(false);
+      resetConnection();
+      const now = Date.now();
+      autoRestartsRef.current = autoRestartsRef.current.filter((t) => now - t < 10 * MINUTE);
+      if (s.errors.autoRestartOnCrash && autoRestartsRef.current.length < 3) {
+        autoRestartsRef.current.push(now);
+        await startAsf(s.account.asfFolder, false);
+        setEngineRunning(true);
+        logEvent('warn', 'ArchiSteamFarm stopped (for example after updating itself). Started it again.');
+        return;
+      }
+      engineWantedRef.current = false;
+      const tail = await readAsfLogTail(s.account.asfFolder).catch(() => []);
+      setLogs(tail);
+      const reason = explainLogs(tail.slice(-25)) || 'ArchiSteamFarm stopped unexpectedly. Technical view shows its log.';
+      setEngineError(reason);
+      logEvent('error', reason);
+      if (s.errors.notifyOnError) notifyUser('Time Turner — ArchiSteamFarm stopped', reason);
+    } catch (err) {
+      engineWantedRef.current = false;
+      setEngineError(errText(err, 'ArchiSteamFarm could not be restarted.'));
+    } finally {
+      engineBusyRef.current = false;
+    }
+  }, [resetConnection, logEvent]);
+
+  // ── Signing in ────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Answers one Steam question. ArchiSteamFarm reads answers line by line, so a second answer to the
+   * same question would be taken as the answer to the next one. Each send therefore waits for a status
+   * that is newer than the previous send and checks that the question is still open.
+   */
+  const sendAuthInput = useCallback(
+    async (type: number, value: string): Promise<boolean> => {
+      if (authBusyRef.current) return false;
+      authBusyRef.current = true;
+      try {
+        for (let i = 0; i < 25 && snapshotAtRef.current < lastSendAtRef.current + 700; i++) await sleep(200);
+        const snap = botRef.current;
+        if (!snap) return false;
+        const cancelsQr = type === 8 && Boolean(snap.QrChallengeURL);
+        if (snap.RequiredInput !== type && !cancelsQr) return false;
+
+        if (type === 1) {
+          setSettings((p) => ({ ...p, account: { ...p.account, steamLogin: value } }));
+        }
+        setLogsSince(new Date());
+        lastSendAtRef.current = Date.now();
+
+        if (isTypedPrompt(type) && !cancelsQr && snap.KeepRunning && (await sendAsfStdin(value))) {
+          if (type === 7) setWaitingForPhone(value === 'Y');
+          return true;
+        }
+        await api('POST', botPath('Input'), { Type: type, Value: value });
+        if (!snap.KeepRunning) {
+          // Hidden prompts (password, PIN) cannot be typed into a background process: ArchiSteamFarm gives
+          // up on them, keeps the answer sent above, and uses it when started again.
+          if (type !== 8) await api('POST', botPath('Input'), { Type: 8, Value: 'N' });
+          await api('POST', botPath('Start'));
+        }
+        return true;
+      } catch (err) {
+        pushToast(errText(err, 'Could not send that to Steam.'), 'error');
+        return false;
+      } finally {
+        authBusyRef.current = false;
+      }
     },
-    [connected, previewMode]
+    [api, pushToast, setSettings]
   );
 
-  // Poll ArchiSteamFarm status inside Windows app
+  /** Questions the user has already answered by how they chose to sign in. */
+  const answerAutomatically = useCallback(
+    async (snap: AsfBotSnapshot) => {
+      if (!snap.KeepRunning || snap.QrChallengeURL) return;
+      if (snap.RequiredInput === 8) {
+        const { steamLogin, steamPassword } = settingsRef.current.account;
+        const method = signInMethodRef.current ?? (steamLogin && steamPassword ? 'password' : 'phone');
+        await sendAuthInput(8, method === 'phone' ? 'Y' : 'N');
+      } else if (snap.RequiredInput === 7) {
+        await sendAuthInput(7, phoneAnswerRef.current);
+      }
+    },
+    [sendAuthInput]
+  );
+
+  /** Phone approval did not arrive: start the sign-in over and ask for a code instead. */
+  const handleUseCodeInstead = async () => {
+    phoneAnswerRef.current = 'N';
+    setWaitingForPhone(false);
+    try {
+      await api('POST', botPath('Stop'), undefined, 20);
+      await api('POST', botPath('Input'), { Type: 8, Value: 'N' });
+      await api('POST', botPath('Start'));
+    } catch (err) {
+      pushToast(errText(err, 'Could not switch to a code.'), 'error');
+    }
+  };
+
+  const onSignedIn = useCallback(
+    async (snap: AsfBotSnapshot) => {
+      const steamId = snap.s_SteamID || '';
+      const previous = settingsRef.current.linkedAccount;
+      const nickname = snap.Nickname || (previous?.steamId === steamId ? previous.nickname : '');
+      setWaitingForPhone(false);
+      setSettings((p) => ({
+        ...p,
+        linkedAccount: {
+          steamId,
+          nickname,
+          avatarHash: snap.AvatarHash || '',
+          lastConnectedAt: new Date().toISOString(),
+        },
+      }));
+      const who = nickname || settingsRef.current.account.steamLogin || steamId;
+      logEvent('success', `Connected to Steam as ${who}.`);
+      pushToast(`Connected to Steam as ${who}.`, 'success');
+      if (!settingsRef.current.account.steamLogin && steamId) {
+        const login = await findSteamLogin(steamId).catch(() => null);
+        if (login) setSettings((p) => ({ ...p, account: { ...p.account, steamLogin: login } }));
+      }
+    },
+    [setSettings, logEvent, pushToast]
+  );
+
+  // ── Status check ──────────────────────────────────────────────────────────────────────────────
+
+  const refreshLogs = useCallback(async () => {
+    if (previewRef.current || !isTauriEnv()) return;
+    try {
+      if (connectedRef.current) {
+        const res = await api<{ Content?: string[] }>('GET', '/Api/NLog/File?count=120');
+        if (res?.Content) setLogs(res.Content);
+      } else {
+        setLogs(await readAsfLogTail(settingsRef.current.account.asfFolder));
+      }
+    } catch {
+      // Not available right now; keep what is on screen
+    }
+  }, [api]);
+
+  const poll = useCallback(async () => {
+    if (engineBusyRef.current) return;
+    const s = settingsRef.current;
+    const startedAt = Date.now();
+    let bots: Record<string, AsfBotSnapshot> | null = null;
+    try {
+      bots = (await api<Record<string, AsfBotSnapshot>>('GET', '/Api/Bot/ASF')) || {};
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('control password')) setEngineError(err.message);
+    }
+    if (engineBusyRef.current || previewRef.current) return;
+
+    if (!bots) {
+      const running = await isEngineRunning().catch(() => false);
+      setEngineRunning(running);
+      missedPollsRef.current += 1;
+      if (!running && engineWantedRef.current) {
+        await handleEngineLost();
+      } else if (missedPollsRef.current >= 2 && connectedRef.current) {
+        resetConnection();
+      }
+      return;
+    }
+
+    const wanted = (s.account.botName || '').toLowerCase();
+    const snap =
+      Object.entries(bots).find(([name]) => name.toLowerCase() === wanted)?.[1] ||
+      Object.values(bots)[0] ||
+      null;
+    missedPollsRef.current = 0;
+    snapshotAtRef.current = startedAt;
+    connectedRef.current = true;
+    botRef.current = snap;
+    setConnected(true);
+    setEngineRunning(true);
+    setEngineError('');
+    setBot(snap);
+    if (!snap) return;
+
+    const loggedOn = snap.IsConnectedAndLoggedOn && snap.RequiredInput === 0;
+    if (loggedOn) {
+      if (!wasLoggedOnRef.current) {
+        wasLoggedOnRef.current = true;
+        await onSignedIn(snap);
+      } else if (snap.Nickname && snap.Nickname !== settingsRef.current.linkedAccount?.nickname) {
+        // Steam sends the nickname a moment after signing in
+        setSettings((p) =>
+          p.linkedAccount
+            ? { ...p, linkedAccount: { ...p.linkedAccount, nickname: snap.Nickname || '', avatarHash: snap.AvatarHash || '' } }
+            : p
+        );
+      }
+      checkOwnership();
+    } else {
+      if (wasLoggedOnRef.current) {
+        wasLoggedOnRef.current = false;
+        logEvent('warn', 'Lost the connection to Steam. Reconnecting…');
+        if (s.errors.notifyOnError) notifyUser('Time Turner', 'Lost the connection to Steam. Reconnecting…');
+      }
+      // Accounts not marked "Enabled" in their file wait for someone to start them
+      if (!snap.KeepRunning && snap.RequiredInput === 0 && !nudgedBotRef.current && snap.BotConfig?.Enabled === false) {
+        nudgedBotRef.current = true;
+        await api('POST', botPath('Start')).catch(() => {});
+      }
+      await answerAutomatically(snap);
+    }
+
+    // Prompts answered automatically need no pop-up, except the one that needs the phone
+    if (snap.RequiredInput !== lastAuthPromptRef.current) {
+      lastAuthPromptRef.current = snap.RequiredInput;
+      if (snap.RequiredInput !== 0 && snap.RequiredInput !== 8) {
+        logEvent('warn', 'Steam asked to confirm the sign-in.');
+        if (s.errors.notifyOnSteamGuard) {
+          notifyUser('Time Turner — Steam needs you', 'Open Time Turner or your Steam phone app to finish signing in.');
+        }
+      }
+    }
+
+    const sched = evaluateSchedule(s.schedule);
+    if (lastGateRef.current !== null && lastGateRef.current !== sched.allowed) {
+      logEvent(sched.allowed ? 'success' : 'warn', sched.allowed ? 'Active hours started.' : 'Quiet hours started. Games paused.');
+      if (s.errors.notifyOnScheduleChange) {
+        notifyUser(sched.allowed ? 'Time Turner resumed' : 'Time Turner paused', sched.reason);
+      }
+    }
+    lastGateRef.current = sched.allowed;
+
+    syncPlayback();
+  }, [api, handleEngineLost, resetConnection, onSignedIn, checkOwnership, answerAutomatically, syncPlayback, logEvent, setSettings]);
+
+  const settled = connected && Boolean(bot?.IsConnectedAndLoggedOn) && bot?.RequiredInput === 0;
   useEffect(() => {
     if (!hydrated || !isTauriEnv() || previewMode) return;
-
-    const poll = async () => {
-      const s = settingsRef.current;
-      const botName = s.account.botName || 'MainAccount';
-      try {
-        const res = await asfRequest<Record<string, AsfBotSnapshot>>(
-          s.account.ipcPort,
-          'GET',
-          '/Api/Bot/ASF',
-          undefined,
-          s.account.ipcPassword
-        );
-        if (res.ok && res.data?.Result) {
-          setConnected(true);
-          const botSnap =
-            res.data.Result[botName] ||
-            Object.entries(res.data.Result).find(
-              ([k]) => k.toLowerCase() === botName.toLowerCase()
-            )?.[1] ||
-            Object.values(res.data.Result)[0] ||
-            null;
-          setBot(botSnap);
-
-          // Notify on new Steam Guard prompt
-          if (botSnap && botSnap.RequiredInput !== 0) {
-            if (lastAuthPromptRef.current !== botSnap.RequiredInput) {
-              lastAuthPromptRef.current = botSnap.RequiredInput;
-              if (s.errors.notifyOnSteamGuard) {
-                notifyUser(
-                  'Time Turner — Steam Guard needed',
-                  'Open Time Turner to approve sign-in on your phone or enter your code.'
-                );
-              }
-              logEvent('warn', 'Steam requested Steam Guard verification.');
-            }
-          } else {
-            lastAuthPromptRef.current = 0;
-          }
-
-          // Enforce weekly schedule automatically
-          const sched = evaluateSchedule(s.schedule);
-          if (lastScheduleStateRef.current !== null && lastScheduleStateRef.current !== sched.allowed) {
-            if (!sched.allowed) {
-              await asfRequest(
-                s.account.ipcPort,
-                'POST',
-                `/Api/Bot/${encodeURIComponent(botName)}/Pause`,
-                { Permanent: true, ResumeInSeconds: 0 },
-                s.account.ipcPassword
-              ).catch(() => {});
-              logEvent('warn', `Schedule quiet hours started — paused automatically.`);
-              if (s.errors.notifyOnScheduleChange) {
-                notifyUser('Time Turner paused', sched.reason);
-              }
-            } else if (!pausedByUser) {
-              await asfRequest(
-                s.account.ipcPort,
-                'POST',
-                `/Api/Bot/${encodeURIComponent(botName)}/Resume`,
-                undefined,
-                s.account.ipcPassword
-              ).catch(() => {});
-              await sendActiveGamesCommand(s.games);
-              logEvent('success', 'Schedule active window started — resumed automatically.');
-              if (s.errors.notifyOnScheduleChange) {
-                notifyUser('Time Turner resumed', sched.reason);
-              }
-            }
-          }
-          lastScheduleStateRef.current = sched.allowed;
-        } else {
-          setConnected(false);
-          setBot(null);
-        }
-      } catch {
-        setConnected(false);
-        setBot(null);
-      }
-      refreshLogs();
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // One check at a time: the next is scheduled only after the previous one finished
+    const loop = async () => {
+      await poll();
+      await refreshLogs();
+      if (!stopped) timer = setTimeout(loop, settled ? 5000 : 1500);
     };
+    loop();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [hydrated, previewMode, settled, poll, refreshLogs]);
 
-    poll();
-    const fastPoll = !connected || !bot?.IsConnectedAndLoggedOn || bot.RequiredInput !== 0 || Boolean(bot.QrChallengeURL);
-    const timer = setInterval(poll, fastPoll ? 1500 : 5000);
-    return () => clearInterval(timer);
-  }, [hydrated, previewMode, pausedByUser, connected, bot?.IsConnectedAndLoggedOn, bot?.RequiredInput, bot?.QrChallengeURL, refreshLogs, logEvent, sendActiveGamesCommand]);
+  // ── Hour counting and limits ──────────────────────────────────────────────────────────────────
 
-  // Live 1-second timer & per-game hour-limit enforcement
   useEffect(() => {
     if (!hydrated) return;
+    let last = Date.now();
 
     const tick = setInterval(() => {
-      const s = settingsRef.current;
-      const sched = evaluateSchedule(s.schedule);
-      const isLiveRunning =
-        !pausedByUser &&
-        sched.allowed &&
-        (previewMode || (connected && Boolean(bot?.IsConnectedAndLoggedOn)));
+      // Measure real elapsed time: Windows slows timers down while the window is hidden.
+      // Longer gaps mean the PC was asleep, and nothing was running then.
+      const now = Date.now();
+      const elapsed = now - last;
+      last = now;
+      if (elapsed <= 0 || elapsed > 2 * MINUTE) return;
+      const seconds = elapsed / 1000;
 
-      if (!isLiveRunning) return;
+      const s = settingsRef.current;
+      const active = s.games.filter((g) => g.enabled && !g.limitReached);
+      const running = previewRef.current
+        ? pausedRef.current ? [] : active
+        : active.filter((g) => runningIdsRef.current.includes(g.appId));
+      if (running.length === 0) return;
 
       const today = todayKey();
-      const runningGames =
-        s.mode === 'cards'
-          ? []
-          : s.games.filter((g) => g.enabled && !g.limitReached);
-
-      if (runningGames.length === 0) return;
-
-      let limitHitNames: string[] = [];
-      const newlyLimitedIds = new Set<number>();
-
-      setHours((prev) => {
-        const nextGames = { ...prev.games };
-        const nowIso = new Date().toISOString();
-
-        for (const g of runningGames) {
-          const key = String(g.appId);
-          const existing = nextGames[key] || {
-            appId: g.appId,
-            name: g.name,
-            headerImage: g.headerImage,
-            sessionSeconds: 0,
-            dailySeconds: {},
-            totalSeconds: 0,
-          };
-          const newSession = existing.sessionSeconds + 1;
-          const newDaily = (existing.dailySeconds[today] || 0) + 1;
-          const newTotal = existing.totalSeconds + 1;
-
-          nextGames[key] = {
-            ...existing,
-            name: g.name,
-            headerImage: g.headerImage,
-            sessionSeconds: newSession,
-            dailySeconds: { ...existing.dailySeconds, [today]: newDaily },
-            totalSeconds: newTotal,
-            lastRunAt: nowIso,
-          };
-
-          if (g.hourLimit != null && newTotal >= g.hourLimit * 3600) {
-            newlyLimitedIds.add(g.appId);
-            limitHitNames.push(`${g.name} (${g.hourLimit}h)`);
-          }
-        }
-
-        const updated: HoursStore = { ...prev, games: nextGames };
-        saveTickCounter.current += 1;
-        if (saveTickCounter.current >= 15) {
-          saveTickCounter.current = 0;
-          persistHoursNow(updated);
-        }
-        return updated;
-      });
-
-      if (newlyLimitedIds.size > 0) {
-        const updatedGames = s.games.map((g) =>
-          newlyLimitedIds.has(g.appId) || s.stopAllOnAnyLimit
-            ? newlyLimitedIds.has(g.appId)
-              ? { ...g, enabled: false, limitReached: true, limitReachedAt: new Date().toISOString() }
-              : { ...g, enabled: false }
-            : g
-        );
-        setSettings((prev) => ({ ...prev, games: updatedGames }));
-        if (s.stopAllOnAnyLimit) {
-          setPausedByUser(true);
-        }
-        const msg = s.stopAllOnAnyLimit
-          ? `${limitHitNames.join(', ')} reached its hour limit — stopped all games.`
-          : `${limitHitNames.join(', ')} reached its hour limit and stopped. Other games kept running.`;
-        logEvent('warn', msg);
-        pushToast(msg, 'warn');
-        if (s.errors.notifyOnLimitHit) {
-          notifyUser('Time Turner — Hour limit reached', msg);
-        }
-        sendActiveGamesCommand(updatedGames);
+      const nowIso = new Date().toISOString();
+      const games = { ...hoursRef.current.games };
+      const hit = new Set<number>();
+      for (const g of running) {
+        const key = String(g.appId);
+        const old = games[key];
+        const total = (old?.totalSeconds || 0) + seconds;
+        games[key] = {
+          appId: g.appId,
+          name: g.name,
+          headerImage: g.headerImage,
+          sessionSeconds: (old?.sessionSeconds || 0) + seconds,
+          dailySeconds: { ...old?.dailySeconds, [today]: (old?.dailySeconds?.[today] || 0) + seconds },
+          totalSeconds: total,
+          lastRunAt: nowIso,
+        };
+        if (g.hourLimit != null && total >= g.hourLimit * 3600) hit.add(g.appId);
       }
+      setHours((prev) => ({ ...prev, games }));
+      if (hit.size === 0) return;
+
+      const names = running.filter((g) => hit.has(g.appId)).map((g) => `${g.name} (${g.hourLimit}h)`).join(', ');
+      setSettings((prev) => ({
+        ...prev,
+        games: prev.games.map((g) =>
+          hit.has(g.appId) ? { ...g, enabled: false, limitReached: true, limitReachedAt: nowIso } : g
+        ),
+      }));
+      if (s.stopAllOnAnyLimit) setPaused(true);
+      const msg = s.stopAllOnAnyLimit
+        ? `${names} reached its hour limit. Paused all games.`
+        : `${names} reached its hour limit and stopped. Other games keep running.`;
+      logEvent('warn', msg);
+      pushToast(msg, 'warn');
+      persistHours();
+      if (s.errors.notifyOnLimitHit && !previewRef.current) notifyUser('Time Turner — Hour limit reached', msg);
     }, 1000);
 
     return () => clearInterval(tick);
-  }, [hydrated, pausedByUser, previewMode, connected, bot, logEvent, pushToast, persistHoursNow, sendActiveGamesCommand]);
+  }, [hydrated, setHours, setSettings, setPaused, logEvent, pushToast, persistHours]);
 
-  // Listen to Windows clock tray actions
-  useEffect(() => {
-    let cleanup: (() => void) | null = null;
-    listenTrayActions((action) => {
-      if (action === 'resume') {
-        handleStartOrResume();
-      } else if (action === 'pause') {
-        handlePauseAll();
-      }
-    }).then((unlisten) => {
-      if (unlisten) cleanup = unlisten;
-    });
-    return () => {
-      cleanup?.();
-    };
-  });
+  // ── User actions ──────────────────────────────────────────────────────────────────────────────
 
   const handleTogglePreview = () => {
     if (!previewMode) {
-      backupBeforePreview.current = { settings, hours };
+      backupBeforePreview.current = { settings: settingsRef.current, hours: hoursRef.current };
+      persistHours();
       const sample = buildSamplePreviewData();
-      setSettings((prev) => ({
-        ...prev,
-        mode: 'both',
-        games: sample.games,
-      }));
+      previewRef.current = true;
+      setPreviewMode(true);
+      setSettings((prev) => ({ ...prev, mode: 'both', games: sample.games }));
       setHours(sample.hours);
       setBot(sample.bot);
       setLogs(sample.logs);
-      setPausedByUser(false);
-      setPreviewMode(true);
+      setPaused(false);
       pushToast('Sample preview active — your real saved data is untouched.', 'info');
     } else {
-      setPreviewMode(false);
       if (backupBeforePreview.current) {
         setSettings(backupBeforePreview.current.settings);
         setHours(backupBeforePreview.current.hours);
         backupBeforePreview.current = null;
       }
+      previewRef.current = false;
+      setPreviewMode(false);
       setBot(null);
       setLogs([]);
+      setPaused(settingsRef.current.safety.farmingPausedByDefault);
       pushToast('Exited sample preview.', 'info');
     }
   };
 
   const handleStartOrResume = async () => {
-    setPausedByUser(false);
+    setPaused(false);
     if (previewMode) {
-      pushToast('Resumed all active sample games.', 'success');
-      logEvent('success', 'Resumed running sample games.');
+      pushToast('Resumed all sample games.', 'success');
       return;
     }
-    const botName = botRef.current?.BotName || settings.account.botName || 'MainAccount';
-    if (!connected) {
-      pushToast('Start ArchiSteamFarm from Account & Setup first.', 'warn');
-      setPage('account');
+    if (!settingsRef.current.linkedAccount && !connectedRef.current && !asfInfo?.botConfigs.length) {
+      setShowWizard(true);
       return;
     }
-    try {
-      await asfRequest(
-        settings.account.ipcPort,
-        'POST',
-        `/Api/Bot/${encodeURIComponent(botName)}/Resume`,
-        undefined,
-        settings.account.ipcPassword
-      );
-      await sendActiveGamesCommand(settings.games);
-      logEvent('success', 'Started / resumed running your active games.');
-      pushToast('Running your active games.', 'success');
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not resume games.', 'error');
+    if (!connectedRef.current || (botRef.current && !botRef.current.KeepRunning)) {
+      if (await handleStartAsf()) {
+        pushToast('Connecting to Steam. Your games start as soon as you are signed in.', 'info');
+      }
+      return;
     }
+    // Send the instructions again even if nothing changed, in case Steam lost them
+    playbackRef.current = { ...IDLE_PLAYBACK };
+    await syncPlayback();
+    logEvent('success', 'Started your games.');
+    pushToast('Running your active games.', 'success');
   };
 
   const handlePauseAll = async () => {
-    setPausedByUser(true);
-    if (previewMode) {
-      pushToast('Paused all sample games.', 'info');
-      logEvent('info', 'Paused all games.');
-      return;
-    }
-    const botName = botRef.current?.BotName || settings.account.botName || 'MainAccount';
-    if (!connected) return;
-    try {
-      await asfRequest(
-        settings.account.ipcPort,
-        'POST',
-        `/Api/Bot/${encodeURIComponent(botName)}/Pause`,
-        { Permanent: true, ResumeInSeconds: 0 },
-        settings.account.ipcPassword
-      );
-      await asfRequest(
-        settings.account.ipcPort,
-        'POST',
-        '/Api/Command',
-        { Command: `reset ${botName}` },
-        settings.account.ipcPassword
-      );
-      logEvent('info', 'Paused all games.');
-      pushToast('All games paused.', 'info');
-    } catch {
-      pushToast('Could not reach ArchiSteamFarm to pause.', 'error');
-    }
+    setPaused(true);
+    if (!previewMode) await syncPlayback();
+    persistHours();
+    logEvent('info', 'Paused all games.');
+    pushToast('All games paused.', 'info');
   };
 
-  const handleStopEngine = async () => {
-    try {
-      await stopAsf(settings.account.ipcPort, settings.account.ipcPassword);
-      setConnected(false);
-      setBot(null);
-      await refreshAsfFolder();
-      logEvent('info', 'Stopped ArchiSteamFarm engine.');
-      pushToast('ArchiSteamFarm stopped.', 'info');
-    } catch {
-      pushToast('Could not stop ArchiSteamFarm cleanly.', 'error');
-    }
-  };
+  // Tray menu: registered once, always calling the newest version of the handlers
+  const trayHandlers = useRef({ resume: handleStartOrResume, pause: handlePauseAll });
+  trayHandlers.current = { resume: handleStartOrResume, pause: handlePauseAll };
+  useEffect(() => {
+    const pending = [
+      listenTrayActions((action) => {
+        if (action === 'resume') trayHandlers.current.resume();
+        else if (action === 'pause') trayHandlers.current.pause();
+      }),
+      listenAppQuitting(() => {
+        engineWantedRef.current = false;
+        engineBusyRef.current = true; // no more status checks or restarts while closing
+        persistHours();
+      }),
+    ];
+    return () => {
+      pending.forEach((p) => p.then((unlisten) => unlisten?.()));
+    };
+  }, [persistHours]);
+
+  const updateGame = (appId: number, change: (g: AppSettings['games'][number]) => AppSettings['games'][number]) =>
+    setSettings((prev) => ({ ...prev, games: prev.games.map((g) => (g.appId === appId ? change(g) : g)) }));
 
   const handleAddGame = (appId: number, name: string, headerImage: string) => {
-    if (settings.games.some((g) => g.appId === appId)) {
+    if (settingsRef.current.games.some((g) => g.appId === appId)) {
       pushToast(`${name} is already in your list.`, 'info');
       return;
     }
-    const nextGames = [
-      ...settings.games,
-      { appId, name, headerImage, enabled: true, hourLimit: null, limitReached: false },
-    ];
-    setSettings((prev) => ({ ...prev, games: nextGames }));
+    setSettings((prev) => ({
+      ...prev,
+      games: [...prev.games, { appId, name, headerImage, enabled: true, hourLimit: null, limitReached: false }],
+    }));
     logEvent('success', `Added ${name} (#${appId}).`);
     pushToast(`Added ${name}.`, 'success');
-    if (connected && !pausedByUser) sendActiveGamesCommand(nextGames);
   };
 
   const handleRemoveGame = (appId: number) => {
-    const target = settings.games.find((g) => g.appId === appId);
-    const nextGames = settings.games.filter((g) => g.appId !== appId);
-    setSettings((prev) => ({ ...prev, games: nextGames }));
+    const target = settingsRef.current.games.find((g) => g.appId === appId);
+    setSettings((prev) => ({ ...prev, games: prev.games.filter((g) => g.appId !== appId) }));
     if (target) {
-      logEvent('info', `Removed ${target.name} from active list.`);
+      logEvent('info', `Removed ${target.name}.`);
       pushToast(`Removed ${target.name}.`, 'info');
     }
-    if (connected && !pausedByUser) sendActiveGamesCommand(nextGames);
   };
 
-  const handleToggleGame = (appId: number) => {
-    const nextGames = settings.games.map((g) =>
-      g.appId === appId ? { ...g, enabled: !g.enabled } : g
-    );
-    setSettings((prev) => ({ ...prev, games: nextGames }));
-    const changed = nextGames.find((g) => g.appId === appId);
-    if (changed) {
-      logEvent('info', `${changed.enabled ? 'Started' : 'Paused'} ${changed.name}.`);
-      pushToast(`${changed.name} ${changed.enabled ? 'active' : 'paused'}.`, 'info');
-    }
-    if (connected && !pausedByUser) sendActiveGamesCommand(nextGames);
-  };
-
-  const handleResetGameLimit = (appId: number) => {
-    const nextGames = settings.games.map((g) =>
-      g.appId === appId ? { ...g, enabled: true, limitReached: false, limitReachedAt: undefined } : g
-    );
-    setSettings((prev) => ({ ...prev, games: nextGames }));
-    setHours((prev) => {
-      const key = String(appId);
-      const stat = prev.games[key];
-      if (!stat) return prev;
-      const updated = {
-        ...prev,
-        games: {
-          ...prev.games,
-          [key]: { ...stat, sessionSeconds: 0, totalSeconds: 0 },
-        },
-      };
-      persistHoursNow(updated);
-      return updated;
-    });
-    pushToast('Game limit cleared — ready to run again.', 'success');
-    if (connected && !pausedByUser) sendActiveGamesCommand(nextGames);
-  };
-
-  const handleSetGameLimit = (appId: number, limitHours: number | null) => {
-    setSettings((prev) => ({
-      ...prev,
-      games: prev.games.map((g) =>
-        g.appId === appId ? { ...g, hourLimit: limitHours, limitReached: false } : g
-      ),
-    }));
-  };
-
-  const handleResetGameHours = (appId: number) => {
+  const clearLoggedHours = (appId: number, includeToday: boolean) => {
     const today = todayKey();
     setHours((prev) => {
-      const key = String(appId);
-      const stat = prev.games[key];
+      const stat = prev.games[String(appId)];
       if (!stat) return prev;
-      const updated: HoursStore = {
+      return {
         ...prev,
         games: {
           ...prev.games,
-          [key]: {
+          [String(appId)]: {
             ...stat,
             sessionSeconds: 0,
-            dailySeconds: { ...stat.dailySeconds, [today]: 0 },
             totalSeconds: 0,
+            dailySeconds: includeToday ? { ...stat.dailySeconds, [today]: 0 } : stat.dailySeconds,
           },
         },
       };
-      persistHoursNow(updated);
-      return updated;
     });
+    persistHours();
+  };
+
+  const handleResetGameLimit = (appId: number) => {
+    clearLoggedHours(appId, false);
+    updateGame(appId, (g) => ({ ...g, enabled: true, limitReached: false, limitReachedAt: undefined }));
+    pushToast('Counting from zero again.', 'success');
+  };
+
+  const handleToggleGame = (appId: number) => {
+    const game = settingsRef.current.games.find((g) => g.appId === appId);
+    if (!game) return;
+    if (game.limitReached) {
+      handleResetGameLimit(appId);
+      return;
+    }
+    updateGame(appId, (g) => ({ ...g, enabled: !g.enabled }));
+    logEvent('info', `${game.enabled ? 'Paused' : 'Started'} ${game.name}.`);
+    pushToast(`${game.name} ${game.enabled ? 'paused' : 'active'}.`, 'info');
+  };
+
+  const handleSetGameLimit = (appId: number, limitHours: number | null) => {
+    const total = hoursRef.current.games[String(appId)]?.totalSeconds || 0;
+    updateGame(appId, (g) => {
+      const reached = limitHours != null && total >= limitHours * 3600;
+      // Raising or removing the limit lets a game that was stopped by it continue
+      return { ...g, hourLimit: limitHours, enabled: g.limitReached && !reached ? true : g.enabled, limitReached: g.limitReached && reached };
+    });
+  };
+
+  const handleResetGameHours = (appId: number) => {
+    clearLoggedHours(appId, true);
+    updateGame(appId, (g) => (g.limitReached ? { ...g, limitReached: false, enabled: true } : g));
     pushToast('Logged hours reset for that game.', 'info');
   };
 
   const handleResetSessionAll = () => {
     setHours((prev) => {
-      const nextGames: HoursStore['games'] = {};
-      for (const [k, v] of Object.entries(prev.games)) {
-        nextGames[k] = { ...v, sessionSeconds: 0 };
-      }
-      const updated = { ...prev, games: nextGames };
-      persistHoursNow(updated);
-      return updated;
+      const games: HoursStore['games'] = {};
+      for (const [k, v] of Object.entries(prev.games)) games[k] = { ...v, sessionSeconds: 0 };
+      return { ...prev, games };
     });
+    persistHours();
     pushToast('Session timers reset to zero.', 'info');
   };
 
   const handleExportCsv = async () => {
     const csv = buildHoursCsv(settings, hours);
     const fileName = `Time-Turner-Hours-${todayKey()}.csv`;
-    const ok = await saveTextWithDialog(fileName, csv, 'Spreadsheet (CSV)', 'csv');
-    if (ok) {
-      pushToast(`Saved ${fileName}.`, 'success');
-      logEvent('success', `Exported logged hours to ${fileName}.`);
+    try {
+      if (await saveTextWithDialog(fileName, csv, 'Spreadsheet (CSV)', 'csv')) {
+        pushToast(`Saved ${fileName}.`, 'success');
+        logEvent('success', `Exported logged hours to ${fileName}.`);
+      }
+    } catch (err) {
+      pushToast(errText(err, 'Could not save the spreadsheet.'), 'error');
     }
   };
 
-  const handleDownloadAsf = async () => {
+  const handleDownloadAsf = async (): Promise<boolean> => {
+    const wasRunning = engineWantedRef.current;
     try {
-      const msg = await downloadAsf(settings.account.asfFolder);
+      if (connectedRef.current || engineRunning) await stopEngine();
+      const msg = await downloadAsf(settingsRef.current.account.asfFolder);
       pushToast(msg, 'success');
       logEvent('success', msg);
       await refreshAsfFolder();
+      if (wasRunning) await handleStartAsf();
+      return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Download failed.';
+      const msg = errText(err, 'Download failed.');
       pushToast(msg, 'error');
       logEvent('error', msg);
+      return false;
     }
   };
 
-  const handleGenerateAndSaveJson = async () => {
-    const globalText = JSON.stringify(buildGlobalConfigObject(settings), null, 2);
-    const botFileName = `${settings.account.botName || 'MainAccount'}.json`;
-    const botText = JSON.stringify(buildBotConfigObject(settings), null, 2);
-
+  const handleSaveJson = async () => {
     if (!isTauriEnv()) {
       pushToast('Generated JSON updated — switch to Technical view to inspect or export files.', 'success');
       return;
     }
-
     try {
-      await writeAsfConfigFile(settings.account.asfFolder, 'ASF.json', globalText);
-      await writeAsfConfigFile(settings.account.asfFolder, botFileName, botText);
-      await refreshAsfFolder();
-      logEvent('success', `Generated and saved ASF.json and ${botFileName}.`);
-      pushToast(`Saved ASF.json and ${botFileName}.`, 'success');
-      if (connected) {
-        await sendActiveGamesCommand(settings.games);
+      const info = await detectAsf(settingsRef.current.account.asfFolder);
+      const restart = connectedRef.current || info.processRunning;
+      // ArchiSteamFarm would restart on its own as soon as a file changes, so do it in order instead
+      const saved = await saveConfigFiles(settingsRef.current, info, async () => {
+        if (restart) await stopEngine();
+      });
+      setSettings(saved.settings);
+      setAsfInfo(await detectAsf(settingsRef.current.account.asfFolder));
+      if (saved.changed.length === 0) {
+        pushToast('Everything is already saved.', 'info');
+        return;
       }
+      const msg = `Saved ${saved.changed.join(' and ')}.`;
+      logEvent('success', msg);
+      pushToast(restart ? `${msg} Reconnecting with the new settings…` : msg, 'success');
+      if (restart) await handleStartAsf();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not save JSON files.';
+      const msg = errText(err, 'Could not save the settings files.');
       pushToast(msg, 'error');
       logEvent('error', msg);
-    }
-  };
-
-  const handleStartAsf = async (options?: {
-    forceWriteCredentials?: boolean;
-    method?: 'phone' | 'password';
-  }) => {
-    try {
-      if (connected) {
-        pushToast('ArchiSteamFarm is already running and connected.', 'info');
-        return;
-      }
-
-      const info = await detectAsf(settings.account.asfFolder);
-      setAsfInfo(info);
-
-      // Ensure ASF.json exists — and if explicitly picking QR sign-in while an existing file has Headless: true,
-      // switch Headless to false (saving a .bak backup) so Steam QR sign-in is allowed to appear.
-      const globalNeedsHeadlessFix =
-        options?.method === 'phone' && settings.extraGlobalJson.Headless === true;
-      if (!info.globalConfigExists || globalNeedsHeadlessFix) {
-        const globalText = JSON.stringify(buildGlobalConfigObject(settings), null, 2);
-        await writeAsfConfigFile(settings.account.asfFolder, 'ASF.json', globalText);
-        logEvent(
-          'info',
-          globalNeedsHeadlessFix
-            ? 'Updated ASF.json (backup saved) to allow Steam QR sign-in.'
-            : 'Created initial ASF.json (no existing file found).'
-        );
-      }
-
-      // Respect existing files by default; only write <Bot>.json when missing OR when the user explicitly
-      // submitted sign-in credentials from the setup guide (creating a .bak backup automatically).
-      if (info.botConfigs.length === 0 || options?.forceWriteCredentials) {
-        const configuredName = settings.account.botName || 'MainAccount';
-        const targetStem =
-          info.botConfigs.find((n) => n.toLowerCase() === configuredName.toLowerCase()) ||
-          configuredName;
-        const botFileName = `${targetStem}.json`;
-        const botObj = buildBotConfigObject(settings);
-        if (options?.method === 'phone') {
-          delete botObj.SteamLogin;
-          delete botObj.SteamPassword;
-        }
-        const botText = JSON.stringify(botObj, null, 2);
-        await writeAsfConfigFile(settings.account.asfFolder, botFileName, botText);
-        logEvent(
-          'info',
-          info.botConfigs.length === 0
-            ? `Created initial ${botFileName} (no existing profile found).`
-            : `Updated ${botFileName} with your chosen sign-in method (backup saved).`
-        );
-      }
-
-      const msg = await startAsf(settings.account.asfFolder);
-      pushToast(
-        info.botConfigs.length > 0 && !options?.forceWriteCredentials
-          ? 'Started using your existing ArchiSteamFarm files (unchanged).'
-          : msg,
-        'success'
-      );
-      logEvent(
-        'success',
-        info.botConfigs.length > 0 && !options?.forceWriteCredentials
-          ? `Started ArchiSteamFarm using existing ${info.botConfigs[0]}.json without modifying it.`
-          : msg
-      );
-      await refreshAsfFolder();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not start ArchiSteamFarm.';
-      pushToast(msg, 'error');
-      logEvent('error', msg);
-    }
-  };
-
-  const handleSendAuthInput = async (type: number, value: string, options?: { silent?: boolean }) => {
-    const botName = botRef.current?.BotName || settings.account.botName || 'MainAccount';
-    const hasActiveQr = Boolean(botRef.current?.QrChallengeURL);
-    const isCancelActiveQr = type === 8 && hasActiveQr && value.trim().toUpperCase() === 'N';
-    const isConsoleReadLinePrompt = (type === 8 && !hasActiveQr) || type === 1 || type === 3 || type === 5;
-    const isMaskedPrompt = type === 2 || type === 4 || type === 6;
-
-    try {
-      let sentViaStdin = false;
-      if (isConsoleReadLinePrompt && !isCancelActiveQr) {
-        sentViaStdin = await sendAsfStdin(value).catch(() => false);
-      }
-
-      if (sentViaStdin) {
-        if (!options?.silent) {
-          pushToast('Sent to Steam — checking sign-in…', 'success');
-        }
-        logEvent(
-          'info',
-          type === 8
-            ? `Selected ${value.toUpperCase() === 'Y' ? 'phone QR' : 'username & password'} sign-in.`
-            : 'Submitted Steam Guard verification input.'
-        );
-        return;
-      }
-
-      if (isMaskedPrompt) {
-        pushToast(
-          'Please save your Steam password in Account → JSON settings (or Step 3) and reconnect — ASF cannot read hidden passwords in background mode.',
-          'warn'
-        );
-        return;
-      }
-
-      const res = await asfRequest(
-        settings.account.ipcPort,
-        'POST',
-        `/Api/Bot/${encodeURIComponent(botName)}/Input`,
-        { Type: type, Value: value },
-        settings.account.ipcPassword
-      );
-      if (res.ok && res.data?.Success !== false) {
-        if (!options?.silent) {
-          pushToast('Sent to Steam — checking sign-in…', 'success');
-        }
-        logEvent('info', 'Submitted Steam Guard verification input.');
-      } else if (!options?.silent) {
-        pushToast(res.data?.Message || 'Steam did not accept that input.', 'error');
-      }
-    } catch (err) {
-      if (!options?.silent) {
-        pushToast(err instanceof Error ? err.message : 'Failed to send input.', 'error');
-      }
     }
   };
 
@@ -896,44 +1181,63 @@ export function App() {
       return `[Sample Preview] Simulated response for "${command}": OK`;
     }
     if (!isTauriEnv() || !connected) {
-      return 'ArchiSteamFarm is not connected yet. Start the engine from Account & Setup.';
+      return 'ArchiSteamFarm is not running yet. Connect from the Account page.';
     }
     try {
-      const res = await asfRequest<string>(
-        settings.account.ipcPort,
-        'POST',
-        '/Api/Command',
-        { Command: command },
-        settings.account.ipcPassword
-      );
-      return res.data?.Result || res.data?.Message || res.raw;
+      return (await api<string>('POST', '/Api/Command', { Command: command }, 60)) || 'Done.';
     } catch (err) {
-      return err instanceof Error ? err.message : 'Command failed.';
+      return errText(err, 'Command failed.');
     }
   };
 
-  const needsAuth = Boolean(bot && (bot.RequiredInput !== 0 || bot.QrChallengeURL));
+  const recentLogs = useMemo(() => linesSince(logs, logsSince), [logs, logsSince]);
+  const signIn = deriveSignIn({
+    connected: connected || previewMode,
+    engineRunning,
+    engineError: previewMode ? '' : engineError,
+    bot,
+    waitingForPhone,
+    logs: recentLogs,
+  });
+  const needsAuth = ['qr', 'phone', 'input'].includes(signIn.phase);
   const activeCount = settings.games.filter((g) => g.enabled && !g.limitReached).length;
+  const gate = evaluateRunGate(settings, hours);
+  const accountName =
+    (previewMode ? bot?.Nickname : bot?.Nickname || settings.linkedAccount?.nickname) ||
+    settings.account.steamLogin ||
+    bot?.s_SteamID ||
+    'your account';
 
-  const sidebarStatusDot = needsAuth
-    ? 'warn'
-    : previewMode || (connected && bot?.IsConnectedAndLoggedOn && !pausedByUser)
-      ? 'ok'
-      : asfInfo?.processRunning || pausedByUser
-        ? 'warn'
-        : 'neutral';
+  // While games run together the farmer itself is paused, so show the queue found beforehand
+  const shownBot: AsfBotSnapshot | null =
+    bot?.CardsFarmer && !previewMode && cardQueue.length > 0 && bot.CardsFarmer.GamesToFarm.length === 0
+      ? {
+          ...bot,
+          CardsFarmer: {
+            ...bot.CardsFarmer,
+            GamesToFarm: cardQueue,
+            CurrentGamesFarming: cardQueue.filter((c) => runningIds.includes(c.AppID)),
+          },
+        }
+      : bot;
 
-  const sidebarStatusText = needsAuth
-    ? 'Steam Guard needed'
-    : previewMode
-      ? 'Sample preview'
-      : connected && bot?.IsConnectedAndLoggedOn
-        ? pausedByUser
-          ? 'Paused'
-          : 'Connected'
-        : asfInfo?.processRunning
-          ? 'Starting engine…'
-          : 'Engine stopped';
+  const chipTone =
+    signIn.phase === 'connected' ? 'ok' : signIn.phase === 'failed' ? 'danger' : signIn.phase === 'stopped' ? '' : 'warn';
+  const chipText = previewMode
+    ? 'Sample preview'
+    : signIn.phase === 'connected'
+      ? `Connected as ${accountName}`
+      : needsAuth
+        ? 'Steam needs you'
+        : signIn.phase === 'failed'
+          ? 'Not connected'
+          : signIn.phase === 'starting'
+            ? 'Starting…'
+            : signIn.phase === 'connecting'
+              ? 'Signing in…'
+              : 'Not connected';
+  const chipAvatar = signIn.phase === 'connected' ? avatarUrl(bot?.AvatarHash) : '';
+  const wizardOpen = hydrated && (showWizard || (!settings.onboardingCompleted && !wizardDismissed));
 
   const focusedArtGame =
     settings.games.find((g) => g.appId === selectedAppId) ||
@@ -1024,10 +1328,24 @@ export function App() {
         </div>
 
         <div className="topbar-controls">
-          <span className="status-chip">
-            <span className={`status-dot ${sidebarStatusDot === 'neutral' ? '' : sidebarStatusDot}`} />
-            {sidebarStatusText}
-          </span>
+          <button
+            type="button"
+            className="status-chip"
+            title={signIn.phase === 'connected' ? `${chipText} — open Account` : 'Open Account'}
+            onClick={() => {
+              setSettings((p) => ({ ...p, viewMode: 'simple' }));
+              setPage('account');
+            }}
+          >
+            {chipAvatar && <img
+                src={chipAvatar}
+                alt=""
+                className="status-avatar"
+                onError={(e) => (e.currentTarget.style.display = 'none')}
+              />}
+            <span className={`status-dot ${chipTone}`} />
+            <span className="status-chip-text">{chipText}</span>
+          </button>
 
           <div className="segmented" role="group" aria-label="Switch between simple and technical view">
             <button
@@ -1075,9 +1393,11 @@ export function App() {
           <NowPlayingPage
             settings={settings}
             hours={hours}
-            bot={bot}
-            connected={connected}
-            engineRunning={Boolean(asfInfo?.processRunning)}
+            bot={shownBot}
+            signIn={signIn}
+            accountName={accountName}
+            gate={gate}
+            runningIds={runningIds}
             pausedByUser={pausedByUser}
             previewMode={previewMode}
             selectedAppId={selectedAppId}
@@ -1096,6 +1416,7 @@ export function App() {
           <GamesHoursPage
             settings={settings}
             hours={hours}
+            lookingUpNames={lookingUpNames}
             onAddGame={handleAddGame}
             onRemoveGame={handleRemoveGame}
             onToggleGame={handleToggleGame}
@@ -1108,21 +1429,28 @@ export function App() {
           <RulesSchedulePage
             settings={settings}
             onChange={setSettings}
-            onSaveAndApply={handleGenerateAndSaveJson}
+            onSaveAndApply={handleSaveJson}
           />
         ) : page === 'account' ? (
           <AccountSetupPage
             settings={settings}
             asfInfo={asfInfo}
+            configProblems={configProblems}
+            lookingUpNames={lookingUpNames}
             bot={bot}
+            signIn={signIn}
+            accountName={accountName}
             connected={connected}
+            engineRunning={engineRunning}
             onChange={setSettings}
             onRefreshFolder={refreshAsfFolder}
+            onSelectBot={handleSelectBot}
             onDownloadAsf={handleDownloadAsf}
-            onGenerateAndSaveJson={handleGenerateAndSaveJson}
-            onStartAsf={() => handleStartAsf()}
-            onStopAsf={handleStopEngine}
-            onSendAuthInput={handleSendAuthInput}
+            onGenerateAndSaveJson={handleSaveJson}
+            onConnect={handleStartAsf}
+            onDisconnect={handleStopEngine}
+            onSendAuthInput={sendAuthInput}
+            onUseCodeInstead={handleUseCodeInstead}
             onNotify={pushToast}
             onSwitchToTechnical={() => setSettings((p) => ({ ...p, viewMode: 'technical' }))}
             onOpenWizard={() => setShowWizard(true)}
@@ -1132,22 +1460,27 @@ export function App() {
         )}
       </main>
 
-      {hydrated && (!settings.onboardingCompleted || showWizard) && (
+      {wizardOpen && (
         <OnboardingWizard
           settings={settings}
           asfInfo={asfInfo}
+          configProblems={configProblems}
+          lookingUpNames={lookingUpNames}
+          signIn={signIn}
           bot={bot}
-          logs={logs}
-          connected={connected}
+          accountName={accountName}
           onChange={setSettings}
           onRefreshFolder={refreshAsfFolder}
+          onSelectBot={handleSelectBot}
           onDownloadAsf={handleDownloadAsf}
-          onStartAsf={handleStartAsf}
+          onConnect={handleStartAsf}
           onCancelConnect={handleStopEngine}
-          onSendAuthInput={handleSendAuthInput}
+          onSendAuthInput={sendAuthInput}
+          onUseCodeInstead={handleUseCodeInstead}
           onNotify={pushToast}
-          onComplete={(goToPage) => {
-            setSettings((prev) => ({ ...prev, onboardingCompleted: true, viewMode: 'simple' }));
+          onClose={(finished, goToPage) => {
+            if (finished) setSettings((prev) => ({ ...prev, onboardingCompleted: true, viewMode: 'simple' }));
+            setWizardDismissed(true);
             setShowWizard(false);
             if (goToPage) setPage(goToPage);
           }}

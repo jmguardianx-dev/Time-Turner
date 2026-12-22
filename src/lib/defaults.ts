@@ -8,6 +8,18 @@ import {
 
 export const MAX_SIMULTANEOUS_GAMES = 32;
 
+/** Raise this when the setup guide changes enough that everyone should see it once. */
+export const GUIDE_VERSION = 2;
+
+export function placeholderGameName(appId: number): string {
+  return `Steam Game #${appId}`;
+}
+
+/** True while only the game's number is known, not its real name. */
+export function hasPlaceholderName(game: { appId: number; name: string }): boolean {
+  return !game.name || game.name === placeholderGameName(game.appId);
+}
+
 export function todayKey(date = new Date()): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -24,6 +36,9 @@ export function createDefaultSettings(): AppSettings {
     theme: 'dark',
     viewMode: 'simple',
     onboardingCompleted: false,
+    guideVersion: GUIDE_VERSION,
+    linkedAccount: null,
+    configSync: { files: {}, gameIds: [] },
     stopAllOnAnyLimit: false,
     runCardsAndGamesTogether: true,
     mode: 'both',
@@ -120,9 +135,14 @@ export function formatDecimalHours(totalSeconds: number): string {
   return (Math.max(0, totalSeconds) / 3600).toFixed(2);
 }
 
+/** Keeps option bits Time Turner has no switch for, so saving never turns them off. */
+function keepUnknownBits(raw: unknown, known: number): number {
+  return typeof raw === 'number' && Number.isInteger(raw) ? raw & ~known : 0;
+}
+
 /** Bitmask builders matching ArchiSteamFarm 7.x source exactly */
 export function buildFarmingPreferencesFlag(settings: AppSettings): number {
-  let flag = 0;
+  let flag = keepUnknownBits(settings.extraBotJson.FarmingPreferences, 1 | 2 | 16 | 32 | 256);
   if (settings.safety.farmingPausedByDefault) flag |= 1;
   if (settings.safety.shutdownOnFarmingFinished) flag |= 2;
   if (settings.safety.skipRefundableGames) flag |= 16;
@@ -132,7 +152,7 @@ export function buildFarmingPreferencesFlag(settings: AppSettings): number {
 }
 
 export function buildTradingPreferencesFlag(settings: AppSettings): number {
-  let flag = 0;
+  let flag = keepUnknownBits(settings.extraBotJson.TradingPreferences, 1 | 2 | 8 | 16);
   if (settings.trading.acceptDonations) flag |= 1;
   if (settings.trading.steamTradeMatcher) flag |= 2;
   if (settings.trading.dontAcceptBotTrades) flag |= 8;
@@ -141,7 +161,7 @@ export function buildTradingPreferencesFlag(settings: AppSettings): number {
 }
 
 export function buildBotBehaviourFlag(settings: AppSettings): number {
-  let flag = 0;
+  let flag = keepUnknownBits(settings.extraBotJson.BotBehaviour, 1 | 2 | 4);
   if (settings.trading.rejectInvalidFriendInvites) flag |= 1;
   if (settings.trading.rejectInvalidTrades) flag |= 2;
   if (settings.trading.rejectInvalidGroupInvites) flag |= 4;
@@ -167,11 +187,12 @@ export function buildGlobalConfigObject(settings: AppSettings): Record<string, u
     base.IPCPassword = settings.account.ipcPassword.trim();
   }
 
+  // Steam IDs are too large for a JavaScript number, so use ArchiSteamFarm's text version of the field.
   const owner = settings.account.steamOwnerId.trim();
+  delete base.SteamOwnerID;
+  delete base.s_SteamOwnerID;
   if (/^\d{10,20}$/.test(owner)) {
-    base.SteamOwnerID = Number(owner);
-  } else if (owner === '') {
-    base.SteamOwnerID = 0;
+    base.s_SteamOwnerID = owner;
   }
 
   return base;
@@ -222,6 +243,13 @@ function clampInt(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
 }
 
+/** Game numbers listed in an account file, without duplicates. */
+export function readGameIds(raw: Record<string, unknown>): number[] {
+  if (!Array.isArray(raw.GamesPlayedWhileIdle)) return [];
+  const ids = raw.GamesPlayedWhileIdle.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  return Array.from(new Set(ids));
+}
+
 /** Safely parses an imported ASF.json into Time Turner fields */
 export function applyImportedGlobalJson(
   current: AppSettings,
@@ -236,6 +264,7 @@ export function applyImportedGlobalJson(
     'MaxFarmingTime',
     'WebLimiterDelay',
     'SteamOwnerID',
+    's_SteamOwnerID',
     'IPCPassword',
     'UpdateChannel',
   ]);
@@ -246,8 +275,9 @@ export function applyImportedGlobalJson(
   if (typeof raw.LoginLimiterDelay === 'number') next.limits.loginLimiterSeconds = raw.LoginLimiterDelay;
   if (typeof raw.MaxFarmingTime === 'number') next.limits.maxFarmingHoursPerRun = raw.MaxFarmingTime;
   if (typeof raw.WebLimiterDelay === 'number') next.limits.webLimiterMs = raw.WebLimiterDelay;
-  if (typeof raw.SteamOwnerID === 'number' || typeof raw.SteamOwnerID === 'string') {
-    const str = String(raw.SteamOwnerID);
+  const rawOwner = raw.s_SteamOwnerID ?? raw.SteamOwnerID;
+  if (typeof rawOwner === 'number' || typeof rawOwner === 'string') {
+    const str = String(rawOwner);
     next.account.steamOwnerId = str === '0' ? '' : str;
   }
   if (typeof raw.IPCPassword === 'string') next.account.ipcPassword = raw.IPCPassword;
@@ -267,7 +297,9 @@ export function applyImportedGlobalJson(
 export function applyImportedBotJson(
   current: AppSettings,
   raw: Record<string, unknown>,
-  inferredBotName?: string
+  inferredBotName?: string,
+  /** Games this file listed last time. When given, games added in the app are kept. */
+  previousFileGameIds?: number[]
 ): AppSettings {
   const next = structuredClone(current);
   if (inferredBotName && inferredBotName.trim()) {
@@ -276,12 +308,9 @@ export function applyImportedBotJson(
 
   const handled = new Set([
     'AcceptGifts',
-    'BotBehaviour',
-    'FarmingPreferences',
     'GamesPlayedWhileIdle',
     'OnlineStatus',
     'TradeCheckPeriod',
-    'TradingPreferences',
     'UseLoginKeys',
     'SteamLogin',
     'SteamPassword',
@@ -331,22 +360,31 @@ export function applyImportedBotJson(
 
   if (Array.isArray(raw.GamesPlayedWhileIdle)) {
     const existingMap = new Map(next.games.map((g) => [g.appId, g]));
-    const importedIds = raw.GamesPlayedWhileIdle.filter(
-      (id): id is number => typeof id === 'number' && id > 0
-    );
+    const importedIds = readGameIds(raw);
     const merged: ManagedGame[] = importedIds.map((appId) => {
       const prev = existingMap.get(appId);
       if (prev) return prev;
       return {
         appId,
-        name: `Steam Game #${appId}`,
+        name: placeholderGameName(appId),
         headerImage: steamHeaderUrl(appId),
         enabled: true,
         hourLimit: null,
         limitReached: false,
       };
     });
-    next.games = merged;
+    if (previousFileGameIds) {
+      const inFile = new Set(importedIds);
+      const before = new Set(previousFileGameIds);
+      const kept = next.games.filter((g) => inFile.has(g.appId) || !before.has(g.appId));
+      const keptIds = new Set(kept.map((g) => g.appId));
+      next.games = [
+        ...kept,
+        ...merged.filter((g) => !keptIds.has(g.appId) && !before.has(g.appId)),
+      ];
+    } else {
+      next.games = merged;
+    }
     if (merged.length > 0 && next.mode === 'cards') {
       next.mode = 'both';
     }
@@ -571,7 +609,7 @@ export function buildSamplePreviewData(): {
     IsConnectedAndLoggedOn: true,
     KeepRunning: true,
     Nickname: 'Sample Player',
-    SSteamID: '76561198000000000',
+    s_SteamID: '76561198000000000',
     HasMobileAuthenticator: false,
     RequiredInput: 0,
     CardsFarmer: {

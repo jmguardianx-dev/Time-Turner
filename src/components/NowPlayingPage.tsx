@@ -18,19 +18,23 @@ import {
   PageId,
 } from '../types';
 import {
-  evaluateSchedule,
   formatClock,
   formatHoursShort,
   todayKey,
 } from '../lib/defaults';
+import { RunGate } from '../lib/playback';
+import { SignInState } from '../lib/signin';
 import { GameArtwork } from './GameArtwork';
 
 interface NowPlayingPageProps {
   settings: AppSettings;
   hours: HoursStore;
   bot: AsfBotSnapshot | null;
-  connected: boolean;
-  engineRunning: boolean;
+  signIn: SignInState;
+  accountName: string;
+  gate: RunGate;
+  /** Games ArchiSteamFarm was told to run right now */
+  runningIds: number[];
   pausedByUser: boolean;
   previewMode: boolean;
   selectedAppId: number | null;
@@ -52,8 +56,10 @@ export function NowPlayingPage({
   settings,
   hours,
   bot,
-  connected,
-  engineRunning,
+  signIn,
+  accountName,
+  gate,
+  runningIds,
   pausedByUser,
   previewMode,
   selectedAppId,
@@ -69,8 +75,9 @@ export function NowPlayingPage({
   onTogglePreview,
 }: NowPlayingPageProps) {
   const today = todayKey();
-  const scheduleCheck = evaluateSchedule(settings.schedule);
-  const needsAuth = Boolean(bot && (bot.RequiredInput !== 0 || bot.QrChallengeURL));
+  const online = signIn.phase === 'connected';
+  const needsAuth = ['qr', 'phone', 'input'].includes(signIn.phase);
+  const engineOff = signIn.phase === 'stopped' || signIn.phase === 'failed';
 
   const activeGames = settings.games.filter((g) => g.enabled && !g.limitReached);
   const cardFarmingCurrent = bot?.CardsFarmer?.CurrentGamesFarming || [];
@@ -95,21 +102,12 @@ export function NowPlayingPage({
   const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
 
   let statusTone: 'ok' | 'warn' | 'neutral' = 'neutral';
-  let heroEyebrow = 'Engine stopped';
+  let heroEyebrow = 'Not connected';
   let heroHeadline = 'Ready when you are';
   let heroSub =
-    'Connect ArchiSteamFarm in Account, or preview sample data to explore your multi-game library and timeline.';
+    'Connect to Steam to start your games, or preview sample data to look around first.';
 
-  if (needsAuth) {
-    statusTone = 'warn';
-    heroEyebrow = 'Steam Guard check needed';
-    heroHeadline = bot?.QrChallengeURL
-      ? 'Scan QR code to sign in'
-      : bot?.RequiredInput === 8
-        ? 'Choose QR or password sign-in'
-        : 'Approve sign-in on your phone';
-    heroSub = 'Open Account to finish signing in to Steam — this updates automatically right after.';
-  } else if (previewMode) {
+  if (previewMode) {
     statusTone = 'ok';
     const cardsLabel =
       settings.mode !== 'chosen' && cardFarmingCurrent.length > 0
@@ -117,46 +115,60 @@ export function NowPlayingPage({
         : '';
     heroEyebrow = `Sample preview · ${activeGames.length} playtime${cardsLabel} together`;
     heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-    heroSub =
-      'Exploring live timers, dynamic cover-art atmosphere, and the 24-hour multi-track timeline.';
-  } else if (connected && bot?.IsConnectedAndLoggedOn) {
-    if (!scheduleCheck.allowed) {
+    heroSub = 'Exploring live timers, cover art, and the 24-hour multi-track timeline.';
+  } else if (needsAuth) {
+    statusTone = 'warn';
+    heroEyebrow = 'Steam needs you';
+    heroHeadline =
+      signIn.phase === 'qr'
+        ? 'Scan the QR code to sign in'
+        : signIn.phase === 'phone'
+          ? 'Approve on your phone'
+          : 'Answer Steam to sign in';
+    heroSub = 'Open Account to finish. Your games start right after.';
+  } else if (online) {
+    if (!gate.allowed) {
       statusTone = 'warn';
-      heroEyebrow = 'Quiet hours active';
-      heroHeadline = 'Paused by your schedule';
-      heroSub = scheduleCheck.reason;
-    } else if (pausedByUser || bot.CardsFarmer?.Paused) {
+      heroEyebrow = `Connected as ${accountName}`;
+      heroHeadline = 'Paused by your rules';
+      heroSub = gate.reason;
+    } else if (pausedByUser) {
       statusTone = 'warn';
-      heroEyebrow = 'Paused';
+      heroEyebrow = `Connected as ${accountName} · Paused`;
       heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-      heroSub = 'Press Start / Apply whenever you want your games and card farming to continue.';
-    } else {
+      heroSub = 'Press Resume all to continue your games and card collecting.';
+    } else if (bot?.IsPlayingPossible === false) {
+      statusTone = 'warn';
+      heroEyebrow = `Connected as ${accountName}`;
+      heroHeadline = 'Waiting while you play';
+      heroSub = 'This Steam account is playing on another device. Time Turner continues when you stop.';
+    } else if (runningIds.length > 0) {
       statusTone = 'ok';
-      const combinedCount =
-        settings.mode === 'cards'
-          ? cardFarmingCurrent.length
-          : settings.mode === 'both' && settings.runCardsAndGamesTogether
-            ? new Set([
-                ...activeGames.map((g) => g.appId),
-                ...cardQueue.map((c) => c.AppID),
-              ]).size
-            : activeGames.length;
-      heroEyebrow = `${combinedCount} ${combinedCount === 1 ? 'game' : 'games'} running together`;
-      heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-      heroSub = bot.Nickname
-        ? `Signed in as ${bot.Nickname}. All checks healthy.`
-        : 'Connected to Steam. All checks healthy.';
+      heroEyebrow = `Connected as ${accountName}`;
+      heroHeadline = `${runningIds.length} ${runningIds.length === 1 ? 'game' : 'games'} running`;
+      heroSub = `${formatHoursShort(todayTotalSeconds)} logged today.`;
+    } else {
+      heroEyebrow = `Connected as ${accountName}`;
+      heroHeadline = 'No games running';
+      heroSub =
+        settings.mode === 'chosen'
+          ? 'Add a game or switch one on to start.'
+          : 'Checking your account for games with trading cards left. This can take a minute or two.';
     }
-  } else if (connected && bot && !bot.IsConnectedAndLoggedOn) {
+  } else if (signIn.phase === 'failed') {
     statusTone = 'warn';
-    heroEyebrow = 'Signing in to Steam';
+    heroHeadline = 'Could not connect';
+    heroSub = signIn.message;
+  } else if (signIn.phase === 'connecting') {
+    statusTone = 'warn';
+    heroEyebrow = 'Signing in';
     heroHeadline = 'Waiting for Steam…';
-    heroSub = 'ArchiSteamFarm is connected. Check Account if Steam asks for your login or Steam Guard approval.';
-  } else if (engineRunning) {
+    heroSub = signIn.message || 'This usually takes a few seconds.';
+  } else if (signIn.phase === 'starting') {
     statusTone = 'warn';
-    heroEyebrow = 'Starting ArchiSteamFarm';
-    heroHeadline = 'Starting local engine…';
-    heroSub = `Waiting for ArchiSteamFarm to finish loading on port ${settings.account.ipcPort}.`;
+    heroEyebrow = 'Starting';
+    heroHeadline = 'Starting ArchiSteamFarm…';
+    heroSub = 'The first start can take up to a minute.';
   }
 
   // Focused game metrics & SVG progress ring
@@ -175,8 +187,7 @@ export function NowPlayingPage({
     game.enabled &&
     !game.limitReached &&
     !pausedByUser &&
-    scheduleCheck.allowed &&
-    (previewMode || (connected && Boolean(bot?.IsConnectedAndLoggedOn)));
+    (previewMode || (online && runningIds.includes(game.appId)));
 
   const combinedStatusText =
     settings.mode === 'chosen'
@@ -193,14 +204,14 @@ export function NowPlayingPage({
         <div className="notice warn">
           <div className="notice-text">
             <AlertTriangle size={16} style={{ color: 'var(--warn)', flexShrink: 0 }} />
-            <span>Steam needs phone approval or a Steam Guard code to continue.</span>
+            <span>Steam is waiting for you to finish signing in.</span>
           </div>
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => onNavigate('account')}
           >
-            Approve sign-in
+            Finish signing in
           </button>
         </div>
       )}
@@ -228,15 +239,15 @@ export function NowPlayingPage({
         </div>
 
         <div className="hero-actions">
-          {!connected && !engineRunning && !previewMode ? (
+          {engineOff && !previewMode ? (
             <>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => onNavigate('account')}
+                onClick={onStartOrResume}
               >
                 <Play size={15} />
-                Connect Steam
+                {signIn.phase === 'failed' ? 'Try again' : 'Connect & start'}
               </button>
               <button
                 type="button"
@@ -248,10 +259,12 @@ export function NowPlayingPage({
             </>
           ) : (
             <>
-              <button type="button" className="btn btn-primary" onClick={onStartOrResume}>
+              {(pausedByUser || runningIds.length === 0) && !(previewMode && !pausedByUser) && (
+                <button type="button" className="btn btn-primary" onClick={onStartOrResume}>
                 <Play size={15} />
-                {pausedByUser ? 'Resume all' : 'Start / Apply'}
+                {pausedByUser ? 'Resume all' : 'Start'}
               </button>
+              )}
               <button type="button" className="btn" onClick={onPauseAll}>
                 <Pause size={15} />
                 Pause all
@@ -264,9 +277,9 @@ export function NowPlayingPage({
                 <Square size={14} />
                 {previewMode
                   ? 'Exit preview'
-                  : (connected && bot && !bot.IsConnectedAndLoggedOn) || (engineRunning && !connected)
-                    ? 'Cancel & stop'
-                    : 'Stop engine'}
+                  : online
+                    ? 'Disconnect'
+                    : 'Cancel'}
               </button>
             </>
           )}
@@ -355,7 +368,9 @@ export function NowPlayingPage({
                       ? 'Reached hour target'
                       : isGameRunning(focusedGame)
                         ? 'Running now'
-                        : 'Paused'}
+                        : focusedGame.enabled
+                          ? 'Not running'
+                          : 'Paused'}
                   </div>
                 </div>
               </div>

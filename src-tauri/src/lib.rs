@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -23,6 +23,8 @@ struct AppRuntime {
     child_stdin: Arc<Mutex<Option<ChildStdin>>>,
     allow_exit: Arc<AtomicBool>,
     tray_hint_shown: Arc<AtomicBool>,
+    /// Port and password of the last local ArchiSteamFarm we talked to, so quitting can close it cleanly.
+    last_ipc: Arc<Mutex<(u16, Option<String>)>>,
     http: reqwest::Client,
 }
 
@@ -124,6 +126,76 @@ fn is_child_alive(
     false
 }
 
+/// ArchiSteamFarm counts every forced kill as a crash and refuses to start after a few of them,
+/// so always ask it to exit and give it time to finish before falling back to a kill.
+async fn shutdown_engine(runtime: &AppRuntime, port: u16, ipc_password: Option<String>) {
+    let base = format!("http://127.0.0.1:{port}/Api/ASF");
+    let with_auth = |req: reqwest::RequestBuilder| match ipc_password.as_deref() {
+        Some(pw) if !pw.is_empty() => req.header("Authentication", pw),
+        _ => req,
+    };
+
+    let managed = is_child_alive(&runtime.child, &runtime.child_stdin);
+    let accepted = with_auth(runtime.http.post(format!("{base}/Exit")))
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+
+    if accepted {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let gone = if managed {
+                !is_child_alive(&runtime.child, &runtime.child_stdin)
+            } else {
+                // Not started by us: wait until it stops answering instead.
+                runtime
+                    .http
+                    .get(&base)
+                    .timeout(Duration::from_secs(1))
+                    .send()
+                    .await
+                    .is_err()
+            };
+            if gone {
+                break;
+            }
+        }
+    }
+
+    kill_managed_child(&runtime.child, &runtime.child_stdin);
+}
+
+async fn shutdown_and_exit(app: AppHandle) {
+    // The window uses this moment to save logged hours.
+    let _ = app.emit("app-quitting", ());
+    if let Some(runtime) = app.try_state::<AppRuntime>() {
+        runtime.allow_exit.store(true, Ordering::SeqCst);
+        if is_child_alive(&runtime.child, &runtime.child_stdin) {
+            let (port, password) = runtime
+                .last_ipc
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or((1242, None));
+            shutdown_engine(&runtime, port, password).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    }
+    app.exit(0);
+}
+
+/// Writes through a temporary file so a crash or power cut never leaves a half-written file behind.
+fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, path)
+}
+
 #[tauri::command]
 fn get_app_data_dir() -> Result<String, String> {
     Ok(data_dir()?.to_string_lossy().to_string())
@@ -145,7 +217,7 @@ fn load_json_store(name: String) -> Result<Option<String>, String> {
 fn save_json_store(name: String, content: String) -> Result<(), String> {
     let safe = sanitize_store_name(&name)?;
     let path = data_dir()?.join(format!("{safe}.json"));
-    fs::write(&path, content).map_err(|e| format!("Could not save {safe} data: {e}"))?;
+    write_atomic(&path, &content).map_err(|e| format!("Could not save {safe} data: {e}"))?;
     Ok(())
 }
 
@@ -160,6 +232,184 @@ fn sanitize_store_name(name: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
+fn list_bot_configs(config_dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(entries) = fs::read_dir(config_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                if !["ASF", "example", "minimal"]
+                    .iter()
+                    .any(|skip| stem.eq_ignore_ascii_case(skip))
+                {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+/// Looks in the usual places for an ArchiSteamFarm folder that already has an account file.
+#[tauri::command]
+async fn find_existing_asf() -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(|| {
+        let mut roots: Vec<PathBuf> = [
+            dirs::download_dir(),
+            dirs::desktop_dir(),
+            dirs::document_dir(),
+            dirs::home_dir(),
+            dirs::data_local_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "SystemDrive"] {
+            if let Ok(v) = std::env::var(var) {
+                // "C:" alone means "current folder on C:", so point at the drive root.
+                roots.push(PathBuf::from(if var == "SystemDrive" { format!("{v}\\") } else { v }));
+            }
+        }
+
+        let mut found: Vec<String> = Vec::new();
+        let mut budget: u32 = 6000;
+        for root in roots {
+            scan_for_asf(&root, 2, &mut budget, &mut found);
+        }
+        found
+    })
+    .await
+    .map_err(|e| format!("Could not look for an existing ArchiSteamFarm: {e}"))
+}
+
+fn scan_for_asf(dir: &Path, depth: u8, budget: &mut u32, found: &mut Vec<String>) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    if dir.join(asf_exe_name()).is_file() && !list_bot_configs(&dir.join("config")).is_empty() {
+        let text = dir.to_string_lossy().to_string();
+        if !found.contains(&text) {
+            found.push(text);
+        }
+        return;
+    }
+    if depth == 0 {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                scan_for_asf(&entry.path(), depth - 1, budget, found);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn is_engine_running(runtime: State<'_, AppRuntime>) -> bool {
+    is_child_alive(&runtime.child, &runtime.child_stdin)
+}
+
+/// Last lines of ArchiSteamFarm's own log file, readable even when it failed to start.
+#[tauri::command]
+fn read_asf_log_tail(custom_path: Option<String>, lines: usize) -> Result<Vec<String>, String> {
+    let path = resolve_asf_dir(custom_path)?.join("log.txt");
+    if !path.exists() {
+        return Ok(vec![]);
+    }
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut file = fs::File::open(&path)?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(96 * 1024)))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        Ok(buf)
+    };
+    let buf = read().map_err(|e| format!("Could not read the ArchiSteamFarm log: {e}"))?;
+    let text = String::from_utf8_lossy(&buf);
+    let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    Ok(all[all.len().saturating_sub(lines)..]
+        .iter()
+        .map(|l| l.to_string())
+        .collect())
+}
+
+/// Forgets the saved Steam session of one profile so a new sign-in really starts from scratch.
+/// Everything else in the file (for example an imported authenticator) is kept.
+#[tauri::command]
+fn reset_bot_session(custom_path: Option<String>, bot_name: String) -> Result<(), String> {
+    let cleaned = Path::new(&bot_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid profile name.".to_string())?;
+    let path = resolve_asf_dir(custom_path)?
+        .join("config")
+        .join(format!("{cleaned}.db"));
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let Ok(mut db) = serde_json::from_str::<Value>(&text) else {
+        return Ok(());
+    };
+    if let Some(map) = db.as_object_mut() {
+        let before = map.len();
+        for key in ["BackingAccessToken", "BackingRefreshToken", "BackingSteamGuardData"] {
+            map.remove(key);
+        }
+        if map.len() != before {
+            write_atomic(&path, &db.to_string())
+                .map_err(|e| format!("Could not clear the old Steam session: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The Steam app on this PC remembers which login name belongs to which Steam ID.
+#[tauri::command]
+fn find_steam_login(steam_id: String) -> Option<String> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = Command::new("reg")
+            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            if let Some((_, value)) = text.split_once("REG_SZ") {
+                roots.push(PathBuf::from(value.trim()));
+            }
+        }
+        for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+            if let Ok(v) = std::env::var(var) {
+                roots.push(PathBuf::from(v).join("Steam"));
+            }
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        roots.push(home.join(".steam").join("steam"));
+    }
+    roots.iter().find_map(|root| {
+        let text = fs::read_to_string(root.join("config").join("loginusers.vdf")).ok()?;
+        account_name_from_vdf(&text, &steam_id)
+    })
+}
+
+fn account_name_from_vdf(text: &str, steam_id: &str) -> Option<String> {
+    let block = text.split_once(&format!("\"{steam_id}\""))?.1;
+    let block = block.split_once('}')?.0;
+    block.lines().find_map(|line| {
+        let parts: Vec<&str> = line.split('"').collect();
+        (parts.len() >= 4 && parts[1].eq_ignore_ascii_case("AccountName") && !parts[3].is_empty())
+            .then(|| parts[3].to_string())
+    })
+}
+
 #[tauri::command]
 fn detect_asf(
     custom_path: Option<String>,
@@ -169,27 +419,7 @@ fn detect_asf(
     let exe = dir.join(asf_exe_name());
     let config_dir = dir.join("config");
     let global_config_exists = config_dir.join("ASF.json").exists();
-    let mut bot_configs = Vec::new();
-
-    if config_dir.exists() {
-        if let Ok(entries) = fs::read_dir(&config_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("json") {
-                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                        if !stem.eq_ignore_ascii_case("ASF")
-                            && !stem.eq_ignore_ascii_case("example")
-                            && !stem.eq_ignore_ascii_case("minimal")
-                        {
-                            bot_configs.push(stem.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    bot_configs.sort();
+    let bot_configs = list_bot_configs(&config_dir);
 
     Ok(AsfStatusInfo {
         folder: dir.to_string_lossy().to_string(),
@@ -211,12 +441,17 @@ async fn download_asf(
     fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Could not prepare ArchiSteamFarm folder: {e}"))?;
 
+    if is_child_alive(&runtime.child, &runtime.child_stdin) {
+        return Err("Stop ArchiSteamFarm before updating it.".to_string());
+    }
+
     let release: Value = runtime
         .http
         .get("https://api.github.com/repos/JustArchiNET/ArchiSteamFarm/releases/latest")
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
+        .and_then(|r| r.error_for_status())
         .map_err(|e| format!("Could not reach GitHub to check the latest ArchiSteamFarm: {e}"))?
         .json()
         .await
@@ -254,8 +489,11 @@ async fn download_asf(
     let bytes = runtime
         .http
         .get(&download_url)
+        // The archive is large; the short default timeout would cut slow connections off half-way.
+        .timeout(Duration::from_secs(20 * 60))
         .send()
         .await
+        .and_then(|r| r.error_for_status())
         .map_err(|e| format!("Download failed: {e}"))?
         .bytes()
         .await
@@ -305,7 +543,11 @@ fn extract_zip(bytes: &[u8], target_dir: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn start_asf(custom_path: Option<String>, runtime: State<'_, AppRuntime>) -> Result<String, String> {
+fn start_asf(
+    custom_path: Option<String>,
+    clear_crash_guard: bool,
+    runtime: State<'_, AppRuntime>,
+) -> Result<String, String> {
     if is_child_alive(&runtime.child, &runtime.child_stdin) {
         return Ok("ArchiSteamFarm is already running.".to_string());
     }
@@ -322,7 +564,16 @@ fn start_asf(custom_path: Option<String>, runtime: State<'_, AppRuntime>) -> Res
     fs::create_dir_all(dir.join("config"))
         .map_err(|e| format!("Could not create config folder: {e}"))?;
 
+    // Older Time Turner versions killed ArchiSteamFarm too early, which left it believing it had crashed.
+    // Only a start requested by the user clears that; automatic restarts leave the protection in place.
+    if clear_crash_guard {
+        let _ = fs::remove_file(dir.join("config").join("ASF.crash"));
+    }
+
     let mut cmd = Command::new(&exe);
+    // Without this ArchiSteamFarm replaces itself with a new process that Time Turner can no longer
+    // stop or answer sign-in prompts for. Time Turner restarts it instead.
+    cmd.arg("--no-restart");
     // Keep stdin piped so ASF's Console.ReadLine() login/QR/Steam Guard prompts stay alive
     // instead of instantly receiving EOF (which caused ASF to disconnect and stop in a loop).
     cmd.current_dir(&dir)
@@ -372,16 +623,12 @@ fn send_asf_stdin(value: String, runtime: State<'_, AppRuntime>) -> Result<bool,
 }
 
 #[tauri::command]
-async fn stop_asf(port: u16, ipc_password: Option<String>, runtime: State<'_, AppRuntime>) -> Result<(), String> {
-    let url = format!("http://127.0.0.1:{port}/Api/ASF/Exit");
-    let mut req = runtime.http.post(&url).timeout(Duration::from_secs(3));
-    if let Some(pw) = ipc_password.filter(|s| !s.is_empty()) {
-        req = req.header("Authentication", pw);
-    }
-    let _ = req.send().await;
-
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    kill_managed_child(&runtime.child, &runtime.child_stdin);
+async fn stop_asf(
+    port: u16,
+    ipc_password: Option<String>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<(), String> {
+    shutdown_engine(&runtime, port, ipc_password).await;
     Ok(())
 }
 
@@ -410,10 +657,15 @@ fn write_asf_config_file(
 
     let dest = config_dir.join(cleaned);
     if dest.exists() {
+        // Keep the very first version forever, plus the most recent one.
+        let original = config_dir.join(format!("{cleaned}.original.bak"));
+        if !original.exists() {
+            let _ = fs::copy(&dest, &original);
+        }
         let backup = config_dir.join(format!("{cleaned}.bak"));
         let _ = fs::copy(&dest, &backup);
     }
-    fs::write(&dest, json_content)
+    write_atomic(&dest, &json_content)
         .map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
     Ok(dest.to_string_lossy().to_string())
 }
@@ -434,7 +686,8 @@ fn read_asf_config_file(
     }
     let content = fs::read_to_string(&path)
         .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    Ok(Some(content))
+    // Notepad and other editors may add an invisible marker that JSON parsers reject.
+    Ok(Some(content.trim_start_matches('\u{feff}').to_string()))
 }
 
 #[tauri::command]
@@ -454,8 +707,12 @@ async fn asf_request(
     path: String,
     body: Option<String>,
     ipc_password: Option<String>,
+    timeout_seconds: Option<u64>,
     runtime: State<'_, AppRuntime>,
 ) -> Result<AsfApiResult, String> {
+    if let Ok(mut last) = runtime.last_ipc.lock() {
+        *last = (port, ipc_password.clone());
+    }
     let normalized = if path.starts_with('/') {
         path
     } else {
@@ -470,7 +727,7 @@ async fn asf_request(
         _ => runtime.http.get(&url),
     };
 
-    builder = builder.timeout(Duration::from_secs(6));
+    builder = builder.timeout(Duration::from_secs(timeout_seconds.unwrap_or(6)));
 
     if let Some(pw) = ipc_password.filter(|s| !s.is_empty()) {
         builder = builder.header("Authentication", pw);
@@ -559,6 +816,64 @@ async fn search_steam_games(
     Ok(out)
 }
 
+/// Looks up the real names and artwork for game numbers found in a settings file.
+/// Games Steam does not know (or cannot answer for right now) are simply left out.
+#[tauri::command]
+async fn lookup_steam_games(
+    app_ids: Vec<u32>,
+    runtime: State<'_, AppRuntime>,
+) -> Result<Vec<SteamSearchItem>, String> {
+    let mut out = Vec::new();
+    for chunk in app_ids.chunks(4) {
+        let mut tasks = Vec::new();
+        for &app_id in chunk {
+            let http = runtime.http.clone();
+            tasks.push(tokio::spawn(async move {
+                let resp: Value = http
+                    .get("https://store.steampowered.com/api/appdetails")
+                    .query(&[
+                        ("appids", app_id.to_string().as_str()),
+                        ("filters", "basic"),
+                        ("l", "english"),
+                    ])
+                    .timeout(Duration::from_secs(8))
+                    .send()
+                    .await
+                    .ok()?
+                    .json()
+                    .await
+                    .ok()?;
+                parse_app_details(app_id, &resp)
+            }));
+        }
+        for task in tasks {
+            if let Ok(Some(item)) = task.await {
+                out.push(item);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn parse_app_details(app_id: u32, resp: &Value) -> Option<SteamSearchItem> {
+    let data = resp.get(app_id.to_string())?.get("data")?;
+    let name = data.get("name")?.as_str()?.trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let header_image = data
+        .get("header_image")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some(SteamSearchItem {
+        app_id,
+        name,
+        tiny_image: String::new(),
+        header_image,
+    })
+}
+
 #[tauri::command]
 fn show_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
     let _ = app.notification().builder().title(&title).body(&body).show();
@@ -566,10 +881,8 @@ fn show_notification(app: AppHandle, title: String, body: String) -> Result<(), 
 }
 
 #[tauri::command]
-fn quit_app(app: AppHandle, runtime: State<'_, AppRuntime>) {
-    runtime.allow_exit.store(true, Ordering::SeqCst);
-    kill_managed_child(&runtime.child, &runtime.child_stdin);
-    app.exit(0);
+async fn quit_app(app: AppHandle) {
+    shutdown_and_exit(app).await;
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -601,11 +914,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = app.emit("tray-action", "pause");
             }
             "quit" => {
-                if let Some(state) = app.try_state::<AppRuntime>() {
-                    state.allow_exit.store(true, Ordering::SeqCst);
-                    kill_managed_child(&state.child, &state.child_stdin);
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
                 }
-                app.exit(0);
+                tauri::async_runtime::spawn(shutdown_and_exit(app.clone()));
             }
             _ => {}
         })
@@ -636,7 +948,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http = reqwest::Client::builder()
-        .user_agent("TimeTurner/2.0 (https://github.com/jmguardianx-dev/Time-Turner)")
+        .user_agent("TimeTurner/2.1 (https://github.com/jmguardianx-dev/Time-Turner)")
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
@@ -662,6 +974,7 @@ pub fn run() {
             child_stdin: child_stdin.clone(),
             allow_exit: allow_exit.clone(),
             tray_hint_shown: tray_hint_shown.clone(),
+            last_ipc: Arc::new(Mutex::new((1242, None))),
             http,
         })
         .setup(|app| {
@@ -697,6 +1010,11 @@ pub fn run() {
             load_json_store,
             save_json_store,
             detect_asf,
+            find_existing_asf,
+            is_engine_running,
+            read_asf_log_tail,
+            reset_bot_session,
+            find_steam_login,
             download_asf,
             start_asf,
             send_asf_stdin,
@@ -707,9 +1025,29 @@ pub fn run() {
             write_external_file,
             asf_request,
             search_steam_games,
+            lookup_steam_games,
             show_notification,
             quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Time Turner");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_login_name_for_the_right_steam_id() {
+        let vdf = "\"users\"\n{\n\t\"111\"\n\t{\n\t\t\"AccountName\"\t\t\"first\"\n\t}\n\t\"222\"\n\t{\n\t\t\"AccountName\"\t\t\"second\"\n\t\t\"PersonaName\"\t\t\"Nick\"\n\t}\n}";
+        assert_eq!(account_name_from_vdf(vdf, "222").as_deref(), Some("second"));
+        assert_eq!(account_name_from_vdf(vdf, "333"), None);
+    }
+
+    #[test]
+    fn reads_store_details_and_skips_unknown_games() {
+        let ok = json!({"620": {"success": true, "data": {"name": "Portal 2", "header_image": "https://x/h.jpg"}}});
+        assert_eq!(parse_app_details(620, &ok).unwrap().name, "Portal 2");
+        assert!(parse_app_details(1, &json!({"1": {"success": false}})).is_none());
+    }
 }

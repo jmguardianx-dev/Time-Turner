@@ -2,6 +2,20 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [2.1.0] — 2026-12-22
+
+Makes Steam sign-in work from start to finish, always shows which account is connected, and uses existing ArchiSteamFarm files as they are.
+
+- **Guided setup opens by itself:** The first launch goes straight into the guide. It opens once more after this update, because earlier versions marked setup as finished even when sign-in never succeeded.
+- **Existing settings files are loaded without questions:** Time Turner reads the files in ArchiSteamFarm's `config` folder and shows the login name, folder and games it found, each game with its real name. Once connected, it also shows whether each game is in your library. Connecting does not rewrite these files unless something needed for sign-in is missing.
+- **Fixed Steam sign-in:** Phone approval, Steam Guard codes, email codes, passwords and family PINs each get their own clear step. Previously the phone approval question was never answered, passwords could not be delivered, and an answer sent twice could end up in the next question.
+- **Shows the connected account:** The top bar and Account page show the picture, name, login name and Steam ID, or why the connection failed.
+- **Fixed ArchiSteamFarm refusing to start:** Time Turner used to force it to close, which it counted as a crash and, after a few times, refused to start again. It is now closed properly.
+- **Fixed games not running as chosen:** Pausing now really stops all games, chosen games and trading cards run together, and games start again after a lost connection.
+- **Fixed hour counting:** Only games that are really running are counted, also while the window is hidden.
+- **Restarts ArchiSteamFarm when it closes unexpectedly,** if that rule is switched on.
+- **Settings files are safer:** The first original is kept as `.original.bak`, and unknown settings are preserved.
+
 ## [2.0.0] — 2026-12-22
 
 A major reliability and visual update that fixes Steam sign-in, locks **Time Turner** strictly to its signature **Cinema Glass** dark look from launch to finish, and opens new installs directly on a clear **Guided setup** vs. **Manual / own JSON** choice.

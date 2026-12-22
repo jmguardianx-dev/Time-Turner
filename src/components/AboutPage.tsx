@@ -1,5 +1,6 @@
 import { ExternalLink, Heart, Shield, Code2, Layers } from 'lucide-react';
 import { openExternalLink } from '../lib/bridge';
+import { version } from '../../package.json';
 import logoUrl from '../assets/logo.png';
 
 export function AboutPage() {
@@ -51,7 +52,7 @@ export function AboutPage() {
               A calm, personal Windows desktop companion for ArchiSteamFarm — designed so anyone can understand what is running, search games with artwork, track and cap hours across multiple games, build settings files visually, and switch to raw technical details whenever needed.
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="status-pill neutral tabular">Version 2.0.0</span>
+              <span className="status-pill neutral tabular">Version {version}</span>
               <span className="status-pill ok">Developed by jmguardianx-dev</span>
               <button
                 type="button"

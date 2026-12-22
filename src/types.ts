@@ -30,6 +30,8 @@ export interface ManagedGame {
   hourLimit: number | null;
   limitReached: boolean;
   limitReachedAt?: string;
+  /** Whether the connected Steam account owns it. undefined = not checked yet. */
+  owned?: boolean;
 }
 
 export interface GameHourStats {
@@ -116,10 +118,30 @@ export interface AccountSetupConfig {
   updateChannel: 0 | 1 | 2; // 0 None, 1 Stable, 2 PreRelease
 }
 
+/** The Steam account Time Turner last signed in to. */
+export interface LinkedAccount {
+  steamId: string;
+  nickname: string;
+  avatarHash: string;
+  lastConnectedAt: string;
+}
+
+/** What Time Turner last saw in the ArchiSteamFarm config folder, to notice edits made outside the app. */
+export interface ConfigSync {
+  /** "<folder>|<file>" -> fingerprint of the file content */
+  files: Record<string, string>;
+  /** Game IDs listed in the account file the last time it was read or written */
+  gameIds: number[];
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   viewMode: ViewMode;
   onboardingCompleted: boolean;
+  /** Version of the setup guide this file was saved with; older files see the guide once more. */
+  guideVersion: number;
+  linkedAccount: LinkedAccount | null;
+  configSync: ConfigSync;
   stopAllOnAnyLimit: boolean;
   runCardsAndGamesTogether: boolean;
   mode: 'both' | 'chosen' | 'cards';
@@ -164,7 +186,10 @@ export interface AsfBotSnapshot {
   KeepRunning: boolean;
   Nickname?: string | null;
   AvatarHash?: string | null;
-  SSteamID?: string;
+  /** 64-bit Steam ID as text (ArchiSteamFarm names the field exactly like this) */
+  s_SteamID?: string;
+  /** false while the account is playing on another device */
+  IsPlayingPossible?: boolean;
   HasMobileAuthenticator?: boolean;
   RequiredInput: BotInputType;
   QrChallengeURL?: string | null;

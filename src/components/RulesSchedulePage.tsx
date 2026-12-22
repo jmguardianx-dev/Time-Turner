@@ -348,16 +348,16 @@ export function RulesSchedulePage({
           onChange={(farmingPausedByDefault) =>
             onChange({ ...settings, safety: { ...safety, farmingPausedByDefault } })
           }
-          label="Start paused when ArchiSteamFarm launches"
-          description="Wait for you to press Start / Resume before beginning card drops."
+          label="Start paused"
+          description="Wait for you to press Resume before running anything."
         />
         <RuleToggle
           checked={safety.shutdownOnFarmingFinished}
           onChange={(shutdownOnFarmingFinished) =>
             onChange({ ...settings, safety: { ...safety, shutdownOnFarmingFinished } })
           }
-          label="Shut down engine when all cards are done"
-          description="Closes ArchiSteamFarm automatically once zero trading cards remain."
+          label="Sign out when all cards are done"
+          description="Disconnects your account once no trading cards remain. Your chosen games stop too."
         />
       </section>
 
@@ -376,7 +376,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, errors: { ...errors, autoRestartOnCrash } })
           }
           label="Automatically restart after an unexpected stop"
-          description="Lets ArchiSteamFarm recover cleanly if Steam disconnects or an update restarts it."
+          description="Starts ArchiSteamFarm again if it closes, for example after it updates itself."
         />
         <RuleToggle
           checked={errors.notifyOnLimitHit}

@@ -49,7 +49,7 @@ jobs:
       - name: Prepare versioned Windows .exe assets
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v1.0.0" }
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v" + (Get-Content package.json -Raw | ConvertFrom-Json).version }
           $ver = $tag.TrimStart("v")
           New-Item -ItemType Directory -Force -Path release-files | Out-Null
           Copy-Item "src-tauri/target/release/time-turner.exe" "release-files/Time-Turner-$tag-Portable.exe" -ErrorAction SilentlyContinue

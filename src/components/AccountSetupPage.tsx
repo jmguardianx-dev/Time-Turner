@@ -1,13 +1,10 @@
-import { useState, useEffect, FormEvent } from 'react';
-import QRCode from 'qrcode';
+import { useState } from 'react';
 import {
   FolderOpen,
   Download,
-  Play,
-  Square,
+  Power,
   FileUp,
   FileCheck2,
-  Smartphone,
   ShieldCheck,
   Code2,
   Loader2,
@@ -25,87 +22,62 @@ import {
   buildGlobalConfigObject,
 } from '../lib/defaults';
 import {
+  errText,
   isTauriEnv,
   pickAndReadJson,
   pickFolder,
 } from '../lib/bridge';
+import { SignInMethod, parseAsfJson } from '../lib/config';
+import { SignInState } from '../lib/signin';
+import { AccountBadge } from './AccountBadge';
+import { ConfigSummary } from './ConfigSummary';
+import { LoginNameForm } from './OnboardingWizard';
+import { SignInPanel } from './SignInPanel';
 import { RuleToggle } from './Toggle';
 
 interface AccountSetupPageProps {
   settings: AppSettings;
   asfInfo: AsfFolderInfo | null;
+  configProblems: string[];
+  lookingUpNames: boolean;
   bot: AsfBotSnapshot | null;
+  signIn: SignInState;
+  accountName: string;
   connected: boolean;
+  engineRunning: boolean;
   onChange: (next: AppSettings) => void;
-  onRefreshFolder: (overrideFolder?: string, forceImport?: boolean) => void;
-  onDownloadAsf: () => Promise<void>;
+  onRefreshFolder: (overrideFolder?: string, forceImport?: boolean) => Promise<void>;
+  onSelectBot: (name: string) => void;
+  onDownloadAsf: () => Promise<boolean>;
   onGenerateAndSaveJson: () => Promise<void>;
-  onStartAsf: () => Promise<void>;
-  onStopAsf: () => Promise<void>;
-  onSendAuthInput: (type: number, value: string) => Promise<void>;
+  onConnect: (method?: SignInMethod) => Promise<boolean>;
+  onDisconnect: () => Promise<void>;
+  onSendAuthInput: (type: number, value: string) => Promise<boolean>;
+  onUseCodeInstead: () => Promise<void>;
   onNotify: (msg: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
   onSwitchToTechnical: () => void;
   onOpenWizard: () => void;
 }
 
-const INPUT_LABELS: Record<number, { title: string; hint: string; placeholder: string; isCode?: boolean }> = {
-  1: {
-    title: 'Steam username required',
-    hint: 'Enter the Steam login name for your account.',
-    placeholder: 'Your Steam login name',
-  },
-  2: {
-    title: 'Steam password required',
-    hint: 'Your password is sent directly to ArchiSteamFarm on your own computer.',
-    placeholder: 'Your Steam password',
-  },
-  3: {
-    title: 'Email Steam Guard code required',
-    hint: 'Check your email inbox for the 5-character code from Steam.',
-    placeholder: '5-character code',
-    isCode: true,
-  },
-  4: {
-    title: 'Steam Family View PIN required',
-    hint: 'Enter your 4-digit Family View PIN.',
-    placeholder: '4-digit PIN',
-    isCode: true,
-  },
-  5: {
-    title: 'Phone Steam Guard code required',
-    hint: 'Open the Steam app on your phone, tap Steam Guard, and enter the 5-character code shown.',
-    placeholder: 'e.g. A7K9P',
-    isCode: true,
-  },
-  6: {
-    title: 'Encryption key required',
-    hint: 'Enter the ArchiSteamFarm encryption key you configured earlier.',
-    placeholder: 'Encryption key',
-  },
-  7: {
-    title: 'Approve sign-in on your phone',
-    hint: 'Open the Steam mobile app on your phone and tap Approve on the sign-in notification. This screen clears automatically once approved.',
-    placeholder: '',
-  },
-  8: {
-    title: 'Scan QR code with your Steam mobile app',
-    hint: 'Open the Steam app on your phone → Steam Guard → scan the code below to sign in securely without typing your password.',
-    placeholder: '',
-  },
-};
-
 export function AccountSetupPage({
   settings,
   asfInfo,
+  configProblems,
+  lookingUpNames,
   bot,
+  signIn,
+  accountName,
   connected,
+  engineRunning,
   onChange,
   onRefreshFolder,
+  onSelectBot,
   onDownloadAsf,
   onGenerateAndSaveJson,
-  onStartAsf,
-  onStopAsf,
+  onConnect,
+  onDisconnect,
   onSendAuthInput,
+  onUseCodeInstead,
   onNotify,
   onSwitchToTechnical,
   onOpenWizard,
@@ -116,59 +88,12 @@ export function AccountSetupPage({
   const [jsonTab, setJsonTab] = useState<'generate' | 'upload'>('generate');
   const [generateTab, setGenerateTab] = useState<'mandatory' | 'optional'>('mandatory');
   const [lastImportedName, setLastImportedName] = useState<string>('');
-  const [authValue, setAuthValue] = useState('');
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [qrError, setQrError] = useState<string>('');
-  const [qrRequested, setQrRequested] = useState(false);
-
   const { account } = settings;
-  const requiredInput = bot?.RequiredInput ?? 0;
-  const qrUrl = typeof bot?.QrChallengeURL === 'string' ? bot.QrChallengeURL.trim() : '';
-  const showAuthCard = requiredInput !== 0 || Boolean(qrUrl);
-  const authInfo = INPUT_LABELS[requiredInput] || (qrUrl ? INPUT_LABELS[8] : undefined);
 
-  useEffect(() => {
-    let cancelled = false;
-    setQrError('');
-    if (qrUrl) {
-      setQrRequested(false);
-      QRCode.toDataURL(qrUrl, {
-        width: 210,
-        margin: 2,
-        color: { dark: '#111317', light: '#FFFFFF' },
-      })
-        .then((url) => {
-          if (!cancelled) setQrDataUrl(url);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setQrDataUrl('');
-            setQrError('Could not draw the QR code image. You can still open the sign-in link below.');
-          }
-        });
-    } else {
-      setQrDataUrl('');
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [qrUrl]);
-
-  useEffect(() => {
-    if (requiredInput !== 8 && !qrUrl) {
-      setQrRequested(false);
-    }
-  }, [requiredInput, qrUrl]);
-
-  const handleQrChoice = async (choice: 'Y' | 'N') => {
+  const withBusy = async (action: () => Promise<unknown>) => {
     setBusyAction(true);
     try {
-      if (choice === 'Y') {
-        setQrRequested(true);
-      } else {
-        setQrRequested(false);
-      }
-      await onSendAuthInput(8, choice);
+      await action();
     } finally {
       setBusyAction(false);
     }
@@ -177,8 +102,7 @@ export function AccountSetupPage({
   const handleChooseFolder = async () => {
     const folder = await pickFolder();
     if (!folder) return;
-    onChange({ ...settings, account: { ...account, asfFolder: folder } });
-    onRefreshFolder(folder, true);
+    await onRefreshFolder(folder, true);
   };
 
   const handleDownload = async () => {
@@ -191,42 +115,26 @@ export function AccountSetupPage({
   };
 
   const handleImportJson = async () => {
-    const picked = await pickAndReadJson();
-    if (!picked) return;
     try {
-      const parsed = JSON.parse(picked.content);
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        onNotify('That file does not look like an ArchiSteamFarm JSON settings file.', 'error');
-        return;
-      }
+      const picked = await pickAndReadJson();
+      if (!picked) return;
+      const parsed = parseAsfJson(picked.content);
 
       const lower = picked.name.toLowerCase();
       if (lower === 'asf.json' || 'AutoRestart' in parsed || 'IPC' in parsed || 'FarmingDelay' in parsed) {
-        const next = applyImportedGlobalJson(settings, parsed as Record<string, unknown>);
+        const next = applyImportedGlobalJson(settings, parsed);
         onChange(next);
         setLastImportedName(picked.name);
         onNotify(`Imported global settings from ${picked.name}.`, 'success');
       } else {
         const botName = picked.name.replace(/\.json$/i, '');
-        const next = applyImportedBotJson(settings, parsed as Record<string, unknown>, botName);
+        const next = applyImportedBotJson(settings, parsed, botName);
         onChange(next);
         setLastImportedName(picked.name);
         onNotify(`Imported account settings from ${picked.name}.`, 'success');
       }
-    } catch {
-      onNotify('Could not read that JSON file — please check that it is valid JSON.', 'error');
-    }
-  };
-
-  const handleSubmitAuth = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!authValue.trim()) return;
-    setBusyAction(true);
-    try {
-      await onSendAuthInput(requiredInput, authValue.trim());
-      setAuthValue('');
-    } finally {
-      setBusyAction(false);
+    } catch (err) {
+      onNotify(`Could not use that file: ${errText(err, 'it is not valid JSON.')}`, 'error');
     }
   };
 
@@ -234,142 +142,84 @@ export function AccountSetupPage({
   const botJsonPreview = buildBotConfigObject(settings);
   const desktopMode = isTauriEnv();
 
+  const attempting = !['stopped', 'failed', 'connected'].includes(signIn.phase);
+
   return (
     <div className="page-wrap">
-      {showAuthCard && authInfo && (
-        <section className="panel" style={{ borderColor: 'rgba(208, 162, 76, 0.5)' }}>
-          <div className="panel-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Smartphone size={20} style={{ color: 'var(--warn)' }} />
-              <div>
-                <h2 className="panel-title">
-                  {qrUrl
-                    ? 'Scan QR code with your Steam mobile app'
-                    : requiredInput === 8
-                      ? 'How would you like to sign in?'
-                      : authInfo.title}
-                </h2>
-                <p className="panel-desc">
-                  {qrUrl
-                    ? 'Open the Steam app on your phone → Steam Guard → scan the code below. Time Turner connects automatically once approved.'
-                    : requiredInput === 8
-                      ? 'ArchiSteamFarm is ready to sign in with a Steam mobile QR code — or you can sign in with your username and password.'
-                      : authInfo.hint}
-                </p>
-              </div>
-            </div>
-            <span className="status-pill warn">Action needed</span>
-          </div>
-
-          {qrUrl ? (
-            <div className="qr-card">
-              <div className="qr-frame">
-                {qrDataUrl ? (
-                  <img src={qrDataUrl} alt="Steam Guard QR code" width={196} height={196} />
-                ) : (
-                  <div style={{ width: 196, height: 196, display: 'grid', placeItems: 'center', color: '#111317', fontSize: 12, textAlign: 'center', padding: 12 }}>
-                    {qrError || 'Drawing QR code…'}
-                  </div>
-                )}
-              </div>
-              <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ fontWeight: 600 }}>
-                  Scan with the Steam app on your phone
-                </div>
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                  Once you tap Approve on your phone, this window clears automatically and Time Turner remembers your session (if enabled below).
-                </p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(qrUrl).then(
-                        () => onNotify('Copied Steam QR sign-in link.', 'success'),
-                        () => {}
-                      );
-                    }}
-                  >
-                    Copy sign-in link
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={busyAction}
-                    onClick={() => handleQrChoice('N')}
-                  >
-                    Cancel & use password
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : requiredInput === 8 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {qrRequested && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
-                  <Loader2 size={15} className="spin" />
-                  <span>Requesting QR code from Steam — it should appear here in a few seconds…</span>
-                </div>
-              )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busyAction}
-                  onClick={() => handleQrChoice('Y')}
-                >
-                  {qrRequested ? <Loader2 size={15} className="spin" /> : <Smartphone size={15} />}
-                  {qrRequested ? 'Waiting for QR code…' : 'Show QR code'}
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busyAction}
-                  onClick={() => handleQrChoice('N')}
-                >
-                  Use username & password instead
-                </button>
-              </div>
-            </div>
-          ) : requiredInput === 7 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)', padding: '6px 0' }}>
-              Waiting for confirmation from your Steam mobile app…
-            </div>
-          ) : (
-            <form onSubmit={handleSubmitAuth} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <input
-                type={requiredInput === 2 ? 'password' : 'text'}
-                className="input tabular"
-                style={{
-                  maxWidth: 280,
-                  letterSpacing: authInfo.isCode ? '0.14em' : undefined,
-                  textTransform: authInfo.isCode ? 'uppercase' : undefined,
-                }}
-                placeholder={authInfo.placeholder}
-                value={authValue}
-                onChange={(e) => setAuthValue(e.target.value)}
-                autoFocus
-              />
-              <button type="submit" className="btn btn-primary" disabled={busyAction || !authValue.trim()}>
-                {busyAction ? 'Sending…' : 'Submit to Steam'}
+      <section className="panel">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+          <AccountBadge settings={settings} bot={bot} signIn={signIn} accountName={accountName} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {signIn.phase === 'connected' || attempting ? (
+              <button type="button" className="btn" disabled={busyAction} onClick={() => withBusy(onDisconnect)}>
+                <Power size={15} />
+                {signIn.phase === 'connected' ? 'Disconnect' : 'Cancel'}
               </button>
-            </form>
-          )}
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busyAction || !desktopMode || !asfInfo?.installed}
+                onClick={() => withBusy(() => onConnect())}
+              >
+                {busyAction ? <Loader2 size={15} className="spin" /> : <Power size={15} />}
+                Connect
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost" onClick={onOpenWizard}>
+              <Sparkles size={15} />
+              {settings.linkedAccount ? 'Use another account' : 'Open setup guide'}
+            </button>
+          </div>
+        </div>
+
+        {(attempting || signIn.phase === 'failed') && (
+          <div className="account-signin">
+            <SignInPanel
+              signIn={signIn}
+              onSendAuthInput={onSendAuthInput}
+              onUseCodeInstead={onUseCodeInstead}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+        {signIn.phase === 'connected' && account.rememberLogin && !account.steamLogin && (
+          <LoginNameForm settings={settings} onChange={onChange} />
+        )}
+      </section>
+
+      {desktopMode && asfInfo && asfInfo.botConfigs.length > 0 && (
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">What your settings file contains</h2>
+              <p className="panel-desc">Read directly from your ArchiSteamFarm folder.</p>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => onRefreshFolder(undefined, true)}>
+              Read again
+            </button>
+          </div>
+          <ConfigSummary
+            settings={settings}
+            asfInfo={asfInfo}
+            problems={configProblems}
+            lookingUpNames={lookingUpNames}
+            onSelectBot={onSelectBot}
+          />
         </section>
       )}
-
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">1. ArchiSteamFarm engine</h2>
+            <h2 className="panel-title">ArchiSteamFarm engine</h2>
             <p className="panel-desc">
               Time Turner runs the official ArchiSteamFarm program silently behind the scenes with the black terminal window hidden.
             </p>
           </div>
           <span className={`status-pill ${connected ? 'ok' : asfInfo?.installed ? 'neutral' : 'warn'}`}>
             {connected
-              ? 'Connected'
-              : asfInfo?.processRunning
+              ? 'Running'
+              : engineRunning
                 ? 'Starting'
                 : asfInfo?.installed
                   ? 'Ready'
@@ -392,6 +242,7 @@ export function AccountSetupPage({
               placeholder="Default Windows app folder (leave blank for automatic)"
               value={account.asfFolder}
               onChange={(e) => onChange({ ...settings, account: { ...account, asfFolder: e.target.value } })}
+              onBlur={() => onRefreshFolder()}
             />
             <button type="button" className="btn" onClick={handleChooseFolder} disabled={!desktopMode}>
               <FolderOpen size={15} />
@@ -414,49 +265,16 @@ export function AccountSetupPage({
             onClick={handleDownload}
             disabled={downloading || !desktopMode}
           >
-            {downloading ? <Loader2 size={15} /> : <Download size={15} />}
+            {downloading ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
             {downloading ? 'Downloading…' : asfInfo?.installed ? 'Update ArchiSteamFarm' : 'Download latest ArchiSteamFarm'}
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={onStartAsf}
-            disabled={!desktopMode || !asfInfo?.installed}
-          >
-            <Play size={15} />
-            Start quietly
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={onStopAsf}
-            disabled={!desktopMode || (!connected && !asfInfo?.processRunning)}
-          >
-            <Square size={14} />
-            Stop engine
-          </button>
         </div>
-      </section>
-
-      <section className="panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Sparkles size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-          <div>
-            <h2 className="panel-title">Prefer a guided setup?</h2>
-            <p className="panel-desc">
-              Walk through setting up your Steam account step by step in plain English.
-            </p>
-          </div>
-        </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={onOpenWizard}>
-          Open setup guide
-        </button>
       </section>
 
       <section className="panel">
         <div className="panel-header" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <div>
-            <h2 className="panel-title">2. JSON settings</h2>
+            <h2 className="panel-title">Settings files</h2>
             <p className="panel-desc">
               Upload an existing settings file you already have, or generate one cleanly right here.
             </p>
@@ -514,7 +332,7 @@ export function AccountSetupPage({
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 13 }}>Imported {lastImportedName}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                    Ready to use. Switch to Generate JSON if you want to edit fields, or open Technical view to inspect the raw file.
+                    Loaded into Time Turner. Press Review, then Save edits to JSON to use it with ArchiSteamFarm.
                   </div>
                 </div>
                 <button

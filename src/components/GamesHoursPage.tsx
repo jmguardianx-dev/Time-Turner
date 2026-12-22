@@ -1,4 +1,4 @@
-import { useState, FormEvent } from 'react';
+import { useEffect, useState, FormEvent } from 'react';
 import {
   Search,
   Plus,
@@ -14,15 +14,19 @@ import {
   MAX_SIMULTANEOUS_GAMES,
   formatClock,
   formatHoursShort,
+  hasPlaceholderName,
+  placeholderGameName,
   steamHeaderUrl,
   todayKey,
 } from '../lib/defaults';
-import { searchSteamGames } from '../lib/bridge';
+import { errText, searchSteamGames } from '../lib/bridge';
+import { OwnershipTag } from './ConfigSummary';
 import { GameArtwork } from './GameArtwork';
 
 interface GamesHoursPageProps {
   settings: AppSettings;
   hours: HoursStore;
+  lookingUpNames: boolean;
   onAddGame: (appId: number, name: string, headerImage: string) => void;
   onRemoveGame: (appId: number) => void;
   onToggleGame: (appId: number) => void;
@@ -35,6 +39,7 @@ interface GamesHoursPageProps {
 export function GamesHoursPage({
   settings,
   hours,
+  lookingUpNames,
   onAddGame,
   onRemoveGame,
   onToggleGame,
@@ -48,7 +53,6 @@ export function GamesHoursPage({
   const [results, setResults] = useState<SteamSearchItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
-  const [searchedOnce, setSearchedOnce] = useState(false);
 
   const today = todayKey();
 
@@ -58,7 +62,6 @@ export function GamesHoursPage({
     if (!trimmed) return;
     setSearching(true);
     setSearchError('');
-    setSearchedOnce(true);
     try {
       const items = await searchSteamGames(trimmed);
       setResults(items);
@@ -67,9 +70,7 @@ export function GamesHoursPage({
       }
     } catch (err) {
       setSearchError(
-        err instanceof Error
-          ? err.message
-          : 'Could not search Steam right now. You can still add a game by its ID.'
+        errText(err, 'Could not search Steam right now. You can still add a game by its number below.')
       );
       setResults([]);
     } finally {
@@ -81,7 +82,7 @@ export function GamesHoursPage({
     e.preventDefault();
     const parsed = Number(manualId.trim());
     if (!Number.isInteger(parsed) || parsed <= 0) return;
-    onAddGame(parsed, `Steam Game #${parsed}`, steamHeaderUrl(parsed));
+    onAddGame(parsed, placeholderGameName(parsed), steamHeaderUrl(parsed));
     setManualId('');
   };
 
@@ -156,7 +157,6 @@ export function GamesHoursPage({
           </div>
         )}
 
-        {!searchedOnce && (
           <form
             onSubmit={handleAddManual}
             style={{
@@ -183,10 +183,9 @@ export function GamesHoursPage({
             />
             <button type="submit" className="btn btn-sm" disabled={!manualId.trim()}>
               <Plus size={14} />
-              Add by ID
+              Add by number
             </button>
           </form>
-        )}
       </section>
 
       <section className="panel">
@@ -260,9 +259,10 @@ export function GamesHoursPage({
                               }}
                               title={game.name}
                             >
-                              {game.name}
+                              {hasPlaceholderName(game) && lookingUpNames ? 'Looking up name…' : game.name}
                             </div>
                             <div className="search-id">#{game.appId}</div>
+                            {game.owned !== undefined && <OwnershipTag owned={game.owned} />}
                           </div>
                         </div>
                       </td>
@@ -273,26 +273,10 @@ export function GamesHoursPage({
                       </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <input
-                            type="number"
-                            min={0}
-                            step={0.5}
-                            className="input tabular"
-                            aria-label={`Hour limit in hours for ${game.name}`}
-                            style={{ width: 82, minHeight: 30, padding: '4px 8px' }}
-                            placeholder="None"
-                            value={game.hourLimit ?? ''}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === '') {
-                                onSetGameLimit(game.appId, null);
-                              } else {
-                                const num = Number(raw);
-                                if (Number.isFinite(num) && num > 0) {
-                                  onSetGameLimit(game.appId, num);
-                                }
-                              }
-                            }}
+                          <HourLimitInput
+                            label={`Hour limit in hours for ${game.name}`}
+                            value={game.hourLimit}
+                            onCommit={(limit) => onSetGameLimit(game.appId, limit)}
                           />
                           <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>h</span>
                         </div>
@@ -343,5 +327,42 @@ export function GamesHoursPage({
         )}
       </section>
     </div>
+  );
+}
+
+/** Applies the limit when typing is finished, so half-typed values like "0." or "1" (of "12") do nothing. */
+function HourLimitInput({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string;
+  value: number | null;
+  onCommit: (limit: number | null) => void;
+}) {
+  const [text, setText] = useState(value == null ? '' : String(value));
+  useEffect(() => setText(value == null ? '' : String(value)), [value]);
+
+  const commit = () => {
+    const num = Number(text);
+    const next = text.trim() === '' ? null : Number.isFinite(num) && num > 0 ? num : value;
+    if (next !== value) onCommit(next);
+    setText(next == null ? '' : String(next));
+  };
+
+  return (
+    <input
+      type="number"
+      min={0}
+      step="any"
+      className="input tabular"
+      aria-label={label}
+      style={{ width: 82, minHeight: 30, padding: '4px 8px' }}
+      placeholder="None"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+    />
   );
 }
