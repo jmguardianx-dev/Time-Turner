@@ -1,6 +1,6 @@
 [package]
 name = "time-turner"
-version = "1.0.0"
+version = "1.0.1"
 description = "Time Turner — A calm, modern Windows desktop companion for ArchiSteamFarm"
 authors = ["jmguardianx-dev"]
 license = "Apache-2.0"

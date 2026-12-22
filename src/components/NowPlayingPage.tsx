@@ -71,7 +71,7 @@ export function NowPlayingPage({
 }: NowPlayingPageProps) {
   const today = todayKey();
   const scheduleCheck = evaluateSchedule(settings.schedule);
-  const needsAuth = Boolean(bot && bot.RequiredInput !== 0);
+  const needsAuth = Boolean(bot && (bot.RequiredInput !== 0 || bot.QrChallengeURL));
 
   const activeGames = settings.games.filter((g) => g.enabled && !g.limitReached);
   const cardFarmingCurrent = bot?.CardsFarmer?.CurrentGamesFarming || [];
@@ -99,13 +99,17 @@ export function NowPlayingPage({
   let heroEyebrow = 'Engine stopped';
   let heroHeadline = 'Ready when you are';
   let heroSub =
-    'Connect ArchiSteamFarm in Account & setup, or preview sample data to explore your multi-game library and timeline.';
+    'Connect ArchiSteamFarm in Account, or preview sample data to explore your multi-game library and timeline.';
 
   if (needsAuth) {
     statusTone = 'warn';
     heroEyebrow = 'Steam Guard check needed';
-    heroHeadline = 'Approve sign-in on your phone';
-    heroSub = 'Open Account & setup to complete your Steam Guard confirmation or scan the QR code.';
+    heroHeadline = bot?.QrChallengeURL
+      ? 'Scan QR code to sign in'
+      : bot?.RequiredInput === 8
+        ? 'Choose QR or password sign-in'
+        : 'Approve sign-in on your phone';
+    heroSub = 'Open Account to finish signing in to Steam — this updates automatically right after.';
   } else if (previewMode) {
     statusTone = 'ok';
     const cardsLabel =
@@ -144,11 +148,16 @@ export function NowPlayingPage({
         ? `Signed in as ${bot.Nickname}. All checks healthy.`
         : 'Connected to Steam. All checks healthy.';
     }
+  } else if (connected && bot && !bot.IsConnectedAndLoggedOn) {
+    statusTone = 'warn';
+    heroEyebrow = 'Signing in to Steam';
+    heroHeadline = 'Waiting for Steam…';
+    heroSub = 'ArchiSteamFarm is connected. Check Account if Steam asks for your login or Steam Guard approval.';
   } else if (engineRunning) {
     statusTone = 'warn';
     heroEyebrow = 'Starting ArchiSteamFarm';
-    heroHeadline = 'Connecting to Steam…';
-    heroSub = `Waiting for the background engine on port ${settings.account.ipcPort}.`;
+    heroHeadline = 'Starting local engine…';
+    heroSub = `Waiting for ArchiSteamFarm to finish loading on port ${settings.account.ipcPort}.`;
   }
 
   // Focused game metrics & SVG progress ring

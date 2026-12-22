@@ -110,24 +110,33 @@ export function AccountSetupPage({
   const [showPassword, setShowPassword] = useState(false);
   const [authValue, setAuthValue] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrError, setQrError] = useState<string>('');
+  const [qrRequested, setQrRequested] = useState(false);
 
   const { account } = settings;
   const requiredInput = bot?.RequiredInput ?? 0;
-  const authInfo = INPUT_LABELS[requiredInput];
+  const qrUrl = typeof bot?.QrChallengeURL === 'string' ? bot.QrChallengeURL.trim() : '';
+  const showAuthCard = requiredInput !== 0 || Boolean(qrUrl);
+  const authInfo = INPUT_LABELS[requiredInput] || (qrUrl ? INPUT_LABELS[8] : undefined);
 
   useEffect(() => {
     let cancelled = false;
-    if (requiredInput === 8 && bot?.QrChallengeURL) {
-      QRCode.toDataURL(bot.QrChallengeURL, {
-        width: 196,
-        margin: 1,
+    setQrError('');
+    if (qrUrl) {
+      setQrRequested(false);
+      QRCode.toDataURL(qrUrl, {
+        width: 210,
+        margin: 2,
         color: { dark: '#111317', light: '#FFFFFF' },
       })
         .then((url) => {
           if (!cancelled) setQrDataUrl(url);
         })
         .catch(() => {
-          if (!cancelled) setQrDataUrl('');
+          if (!cancelled) {
+            setQrDataUrl('');
+            setQrError('Could not draw the QR code image. You can still open the sign-in link below.');
+          }
         });
     } else {
       setQrDataUrl('');
@@ -135,7 +144,27 @@ export function AccountSetupPage({
     return () => {
       cancelled = true;
     };
-  }, [requiredInput, bot?.QrChallengeURL]);
+  }, [qrUrl]);
+
+  useEffect(() => {
+    if (requiredInput !== 8 && !qrUrl) {
+      setQrRequested(false);
+    }
+  }, [requiredInput, qrUrl]);
+
+  const handleQrChoice = async (choice: 'Y' | 'N') => {
+    setBusyAction(true);
+    try {
+      if (choice === 'Y') {
+        setQrRequested(true);
+      } else {
+        setQrRequested(false);
+      }
+      await onSendAuthInput(8, choice);
+    } finally {
+      setBusyAction(false);
+    }
+  };
 
   const handleChooseFolder = async () => {
     const folder = await pickFolder();
@@ -198,31 +227,99 @@ export function AccountSetupPage({
 
   return (
     <div className="page-wrap">
-      {requiredInput !== 0 && authInfo && (
+      {showAuthCard && authInfo && (
         <section className="panel" style={{ borderColor: 'rgba(208, 162, 76, 0.5)' }}>
           <div className="panel-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Smartphone size={20} style={{ color: 'var(--warn)' }} />
               <div>
-                <h2 className="panel-title">{authInfo.title}</h2>
-                <p className="panel-desc">{authInfo.hint}</p>
+                <h2 className="panel-title">
+                  {qrUrl
+                    ? 'Scan QR code with your Steam mobile app'
+                    : requiredInput === 8
+                      ? 'How would you like to sign in?'
+                      : authInfo.title}
+                </h2>
+                <p className="panel-desc">
+                  {qrUrl
+                    ? 'Open the Steam app on your phone → Steam Guard → scan the code below. Time Turner connects automatically once approved.'
+                    : requiredInput === 8
+                      ? 'ArchiSteamFarm is ready to sign in with a Steam mobile QR code — or you can sign in with your username and password.'
+                      : authInfo.hint}
+                </p>
               </div>
             </div>
             <span className="status-pill warn">Action needed</span>
           </div>
 
-          {requiredInput === 8 && qrDataUrl ? (
+          {qrUrl ? (
             <div className="qr-card">
               <div className="qr-frame">
-                <img src={qrDataUrl} alt="Steam Guard QR code" width={176} height={176} />
+                {qrDataUrl ? (
+                  <img src={qrDataUrl} alt="Steam Guard QR code" width={196} height={196} />
+                ) : (
+                  <div style={{ width: 196, height: 196, display: 'grid', placeItems: 'center', color: '#111317', fontSize: 12, textAlign: 'center', padding: 12 }}>
+                    {qrError || 'Drawing QR code…'}
+                  </div>
+                )}
               </div>
-              <div style={{ flex: 1, minWidth: 200 }}>
-                <div style={{ fontWeight: 600, marginBottom: 6 }}>
+              <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 600 }}>
                   Scan with the Steam app on your phone
                 </div>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-                  Once you confirm on your phone, Time Turner connects automatically — no password typing needed.
+                  Once you tap Approve on your phone, this window clears automatically and Time Turner remembers your session (if enabled below).
                 </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(qrUrl).then(
+                        () => onNotify('Copied Steam QR sign-in link.', 'success'),
+                        () => {}
+                      );
+                    }}
+                  >
+                    Copy sign-in link
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={busyAction}
+                    onClick={() => handleQrChoice('N')}
+                  >
+                    Cancel & use password
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : requiredInput === 8 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {qrRequested && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+                  <Loader2 size={15} className="spin" />
+                  <span>Requesting QR code from Steam — it should appear here in a few seconds…</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busyAction}
+                  onClick={() => handleQrChoice('Y')}
+                >
+                  {qrRequested ? <Loader2 size={15} className="spin" /> : <Smartphone size={15} />}
+                  {qrRequested ? 'Waiting for QR code…' : 'Show QR code'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busyAction}
+                  onClick={() => handleQrChoice('N')}
+                >
+                  Use username & password instead
+                </button>
               </div>
             </div>
           ) : requiredInput === 7 ? (

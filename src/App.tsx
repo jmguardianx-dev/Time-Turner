@@ -301,9 +301,10 @@ export function App() {
     };
 
     poll();
-    const timer = setInterval(poll, 5000);
+    const fastPoll = !connected || !bot?.IsConnectedAndLoggedOn || bot.RequiredInput !== 0 || Boolean(bot.QrChallengeURL);
+    const timer = setInterval(poll, fastPoll ? 1500 : 5000);
     return () => clearInterval(timer);
-  }, [hydrated, previewMode, pausedByUser, refreshLogs, logEvent, sendActiveGamesCommand]);
+  }, [hydrated, previewMode, pausedByUser, connected, bot?.IsConnectedAndLoggedOn, bot?.RequiredInput, bot?.QrChallengeURL, refreshLogs, logEvent, sendActiveGamesCommand]);
 
   // Live 1-second timer & per-game hour-limit enforcement
   useEffect(() => {
@@ -731,7 +732,7 @@ export function App() {
     }
   };
 
-  const needsAuth = Boolean(bot && bot.RequiredInput !== 0);
+  const needsAuth = Boolean(bot && (bot.RequiredInput !== 0 || bot.QrChallengeURL));
   const activeCount = settings.games.filter((g) => g.enabled && !g.limitReached).length;
 
   const sidebarStatusDot = needsAuth
