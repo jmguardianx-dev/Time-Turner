@@ -9,11 +9,20 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/jmguardianx-dev/Time-Turner/releases/latest">
+    <img src="https://img.shields.io/github/v/release/jmguardianx-dev/Time-Turner?label=Latest%20Release&color=c8a45d" alt="Latest Release" />
+  </a>
   <a href="https://github.com/jmguardianx-dev/Time-Turner/actions/workflows/build-windows.yml">
     <img src="https://github.com/jmguardianx-dev/Time-Turner/actions/workflows/build-windows.yml/badge.svg" alt="Windows Build Status" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-c8a45d" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/License-Apache%202.0-4e9f72" alt="Apache 2.0 License" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/jmguardianx-dev/Time-Turner/releases/latest"><strong>Download Latest Release (.exe)</strong></a> ·
+  <a href="https://github.com/jmguardianx-dev/Time-Turner/releases">All Versions &amp; Changelog</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 ---
@@ -40,16 +49,15 @@
 
 ## Download & Getting Started (Windows)
 
-1. Go to the **[Actions](https://github.com/jmguardianx-dev/Time-Turner/actions/workflows/build-windows.yml)** tab (or **[Releases](https://github.com/jmguardianx-dev/Time-Turner/releases)**) on this GitHub page.
-2. Open the latest green **Build Windows App** run and download **`Time-Turner-Windows-x64`**.
-3. Unzip it and run either:
-   - **`Time-Turner-Setup.exe`** to install Time Turner normally on Windows, or
-   - **`Time-Turner-Portable.exe`** to run it directly without installing.
-4. Inside Time Turner, open **Account & setup**:
+1. Open the **[Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases)** to see every version, its changelog, and direct Windows downloads (no zip file to unpack).
+2. Under **Assets**, download whichever file you prefer:
+   - **`Time-Turner-vX.Y.Z-Setup.exe`** — installs Time Turner normally on Windows with its hourglass icon.
+   - **`Time-Turner-vX.Y.Z-Portable.exe`** — runs directly without installing.
+3. Inside Time Turner, open **Account**:
    - Click **Download latest ArchiSteamFarm** (or browse to your existing ArchiSteamFarm folder).
    - Fill out the friendly form (or click **Import existing JSON**) and click **Generate & save JSON files**.
    - Click **Start quietly** and approve Steam Guard on your phone if prompted.
-5. Open **Games & hours**, search for the games you want, set any optional hour limits, and press **Start / Apply**.
+4. Open **Games & hours**, search for the games you want, set any optional hour limits, and press **Start / Apply**.
 
 > **Tip:** Before connecting Steam, you can click **Preview sample data** on the home screen to explore the layout, timers, and cover art safely with zero impact on your real saved files.
 
