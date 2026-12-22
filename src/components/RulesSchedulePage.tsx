@@ -87,7 +87,7 @@ export function RulesSchedulePage({
                 onChange({ ...settings, runCardsAndGamesTogether })
               }
               label="Run trading card games and chosen playtime games at the exact same time"
-              description="Combines both lists into one Steam session (up to 32 games total). Note: Steam sometimes drops trading cards a bit slower when many games run together — turn this off if you prefer cards first, then playtime."
+              description="Every game with cards left also gains hours, and you may get few or no cards this way. Leave this off to collect cards first and run your games afterwards."
             />
           </div>
         )}

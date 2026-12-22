@@ -153,6 +153,8 @@ export interface AppSettings {
   stopAllOnAnyLimit: boolean;
   runCardsAndGamesTogether: boolean;
   mode: 'both' | 'chosen' | 'cards';
+  /** Collecting trading cards is the user's own choice since 2.2; before, it was on without asking. */
+  cardsAreOptIn: boolean;
   account: AccountSetupConfig;
   schedule: ScheduleRules;
   safety: SafetyRules;

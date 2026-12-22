@@ -8,7 +8,9 @@ Lets you aim for an exact number of hours per game, makes the running count clea
 
 - **Current and target hours:** In **Games & hours**, enter the hours Steam shows for a game now and the target you want. Time Turner shows the difference as you type, runs the game for that long, and stops it.
 - **Hours to run:** Prefer a simple limit? Type any number of hours, or use the − and + buttons to change it by half an hour.
-- **Clearer running count:** **Now playing** counts the games you chose. Games running only for trading cards are mentioned separately, so 2 chosen games no longer show as "17 games running".
+- **Only your chosen games run:** Time Turner used to run every game with trading cards left without asking. That is now off unless you turn it on in **Rules & schedule**, also after updating.
+- **Clearer running count:** **Now playing** counts the games you chose. If you collect trading cards, those games are mentioned separately.
+- **Simpler Now playing page:** Removed the confusing 24-hour timeline and trading card panels.
 - **Sharper artwork:** Game pictures and the large banner use higher-resolution versions from Steam.
 - **Run again keeps your log:** Running a game again after it reaches its limit no longer clears its logged hours.
 

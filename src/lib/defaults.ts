@@ -41,8 +41,9 @@ export function createDefaultSettings(): AppSettings {
     linkedAccount: null,
     configSync: { files: {}, gameIds: [] },
     stopAllOnAnyLimit: false,
-    runCardsAndGamesTogether: true,
-    mode: 'both',
+    runCardsAndGamesTogether: false,
+    mode: 'chosen',
+    cardsAreOptIn: true,
     account: {
       asfFolder: '',
       botName: 'MainAccount',

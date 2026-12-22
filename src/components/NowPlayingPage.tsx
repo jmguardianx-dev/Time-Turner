@@ -51,7 +51,6 @@ interface NowPlayingPageProps {
   onTogglePreview: () => void;
 }
 
-const TRACK_COLORS = ['var(--track-1)', 'var(--track-2)', 'var(--track-3)', 'var(--track-4)'];
 
 export function NowPlayingPage({
   settings,
@@ -82,7 +81,6 @@ export function NowPlayingPage({
 
   const activeGames = settings.games.filter((g) => g.enabled && !g.limitReached);
   const cardFarmingCurrent = bot?.CardsFarmer?.CurrentGamesFarming || [];
-  const cardQueue = bot?.CardsFarmer?.GamesToFarm || [];
 
   const todayTotalSeconds = Object.values(hours.games).reduce(
     (sum, g) => sum + (g.dailySeconds?.[today] || 0),
@@ -100,9 +98,6 @@ export function NowPlayingPage({
     setHeroArtUrl(heroSource);
   }, [heroSource]);
 
-  const now = new Date();
-  const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
-
   let statusTone: 'ok' | 'warn' | 'neutral' = 'neutral';
   let heroEyebrow = 'Not connected';
   let heroHeadline = 'Ready when you are';
@@ -117,7 +112,7 @@ export function NowPlayingPage({
         : '';
     heroEyebrow = `Sample preview · ${activeGames.length} playtime${cardsLabel} together`;
     heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-    heroSub = 'Exploring live timers, cover art, and the 24-hour multi-track timeline.';
+    heroSub = 'Exploring live timers and cover art.';
   } else if (needsAuth) {
     statusTone = 'warn';
     heroEyebrow = 'Steam needs you';
@@ -199,12 +194,12 @@ export function NowPlayingPage({
 
   const combinedStatusText =
     settings.mode === 'chosen'
-      ? `${activeGames.length} chosen playtime ${activeGames.length === 1 ? 'game' : 'games'}`
+      ? 'Running only the games you chose'
       : settings.mode === 'cards'
-        ? `${cardFarmingCurrent.length} trading card ${cardFarmingCurrent.length === 1 ? 'game' : 'games'}`
+        ? 'Collecting trading cards only'
         : settings.runCardsAndGamesTogether
-          ? `${activeGames.length} playtime + ${cardQueue.length} card queue together`
-          : `Cards first (${cardQueue.length} left), then ${activeGames.length} playtime`;
+          ? 'Running your games and trading card games together'
+          : 'Collecting trading cards first, then running your games';
 
   return (
     <div className="page-wrap">
@@ -490,150 +485,6 @@ export function NowPlayingPage({
               </div>
             </aside>
           )}
-        </section>
-      )}
-
-      {/* Multi-Track Cinema Timeline (Option 2) */}
-      {(settings.games.length > 0 || cardQueue.length > 0) && (
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Progress & 24-hour timeline</h2>
-              <p className="panel-desc">
-                Parallel tracks for every active playtime game and trading card drop, plotted against the current time of day.
-              </p>
-            </div>
-            <span className="status-pill neutral tabular">
-              {settings.schedule.enabled
-                ? `Window: ${settings.schedule.startTime}–${settings.schedule.endTime}`
-                : 'Schedule: Anytime'}
-            </span>
-          </div>
-
-          <div className="multi-timeline">
-            <div className="ruler-row">
-              <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>Track</div>
-              <div className="ruler-ticks">
-                <span>00:00</span>
-                <span>04:00</span>
-                <span>08:00</span>
-                <span>12:00</span>
-                <span>16:00</span>
-                <span>20:00</span>
-                <span>24:00</span>
-              </div>
-            </div>
-
-            <div className="track-area">
-              {settings.games.map((g, idx) => {
-                const stat = hours.games[String(g.appId)];
-                const totalSec = stat?.totalSeconds || 0;
-                const progress = getHourProgress(g, totalSec);
-                const pct = Math.max(4, Math.min(100, progress.pct ?? (totalSec / (12 * 3600)) * 100));
-                const color = g.limitReached ? 'var(--warn)' : TRACK_COLORS[idx % TRACK_COLORS.length];
-
-                return (
-                  <div key={g.appId} className="track-row">
-                    <div className="track-label">
-                      <div className="track-name" title={g.name}>
-                        {g.name}
-                      </div>
-                      <div className="track-meta">
-                        {progress.doneText}
-                        {progress.goalText ? ` / ${progress.goalText}` : ' logged'}
-                      </div>
-                    </div>
-                    <div className="track-lane">
-                      <div
-                        className="track-bar"
-                        style={{ width: `${pct}%`, background: color }}
-                      >
-                        {pct >= 18 ? (g.limitReached ? 'Limit reached' : `${Math.round(pct)}%`) : ''}
-                      </div>
-                      <div
-                        className="track-now-line"
-                        style={{ left: `${nowPct}%` }}
-                        aria-hidden="true"
-                      >
-                        {idx === 0 && <span className="track-now-dot" />}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {settings.mode !== 'chosen' &&
-                cardQueue.slice(0, 3).map((cg, idx) => {
-                  const estPct = Math.max(12, Math.min(92, (cg.HoursPlayed / 4) * 100));
-                  return (
-                    <div key={`card-${cg.AppID}`} className="track-row">
-                      <div className="track-label">
-                        <div className="track-name" title={cg.GameName}>
-                          {cg.GameName}
-                        </div>
-                        <div className="track-meta">
-                          {cg.CardsRemaining} {cg.CardsRemaining === 1 ? 'card' : 'cards'} left
-                        </div>
-                      </div>
-                      <div className="track-lane">
-                        <div
-                          className="track-bar"
-                          style={{
-                            width: `${estPct}%`,
-                            background: TRACK_COLORS[(settings.games.length + idx) % TRACK_COLORS.length],
-                            opacity: 0.9,
-                          }}
-                        >
-                          {estPct >= 20 ? 'Trading cards' : ''}
-                        </div>
-                        <div className="track-now-line" style={{ left: `${nowPct}%` }} aria-hidden="true" />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Pending Card Drops Strip */}
-      {settings.mode !== 'chosen' && cardQueue.length > 0 && (
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Trading card drops</h2>
-              <p className="panel-desc">
-                {settings.runCardsAndGamesTogether
-                  ? 'Running together alongside your chosen playtime games.'
-                  : 'Queued to run before your chosen playtime games.'}
-              </p>
-            </div>
-            {bot?.CardsFarmer?.TimeRemaining && (
-              <span className="status-pill neutral tabular">
-                Est. left: {bot.CardsFarmer.TimeRemaining}
-              </span>
-            )}
-          </div>
-          <div className="card-queue-grid">
-            {cardQueue.slice(0, 6).map((g) => {
-              const farmingNow = cardFarmingCurrent.some((c) => c.AppID === g.AppID);
-              return (
-                <div key={g.AppID} className="queue-tile">
-                  <div className="queue-thumb">
-                    <GameArtwork appId={g.AppID} name={g.GameName} compact />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="poster-name" title={g.GameName}>
-                      {g.GameName}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }} className="tabular">
-                      {g.CardsRemaining} left · {farmingNow ? 'Active' : 'Queued'}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </section>
       )}
 

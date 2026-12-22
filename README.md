@@ -52,14 +52,14 @@
 - **Switchable Simple & Technical Views** — Opens in the clean **Cinema Glass** Simple view by default (with a brief startup hourglass logo intro). Flip the toggle in the top bar anytime to inspect generated JSON files, raw activity logs, or run commands manually.
 - **Guided setup on first launch** — Opens by itself: get ArchiSteamFarm, sign in to Steam, see which account is connected.
 - **Uses your existing files** — If ArchiSteamFarm already has settings files, Time Turner loads them as they are and lists what is inside, with every game shown by name.
-- **Game Search & Automatic Cover Art** — Search Steam games by name (no hunting down numeric game IDs) and automatically view each game's official cover artwork in your active shelf, card-farming queue, and hour log.
-- **Run Playtime & Trading Cards Together** — Keep ArchiSteamFarm's full multi-game support (up to 32 games at once). Turn on **combined mode** to run your chosen playtime games and card-drop queue together in one session, or switch to cards-first whenever you prefer.
+- **Game Search & Automatic Cover Art** — Search Steam games by name (no hunting down numeric game IDs) and automatically view each game's official cover artwork in your active shelf and hour log.
+- **Runs Only What You Choose** — Run up to 32 chosen games at once. Collecting trading cards is optional: turn it on in **Rules & schedule**, before your games or at the same time.
 - **Hour Tracking & Automatic Stop Limits** — Logs **This Session**, **Today**, and **All-Time** hours for every game, with a one-click **Save to Spreadsheet (CSV)** export. Set an optional hour limit per game: when a game reaches its target, Time Turner stops just that game while the others keep running (or optionally stops everything).
 - **Upload / Generate JSON (`Mandatory` & `Optional`)** — Choose between uploading an existing `ASF.json` / profile `.json` file (read-first without overwriting) or generating one right inside the app, with **Mandatory** fields shown by default and **Optional (Experts)** neatly separated.
 - **Rules & Schedules** — Set allowed days and hours (including overnight windows like 11:00 PM to 7:00 AM), overall daily caps, trading & gift preferences, optional safety rules, error-handling alerts, and gentle Steam request pacing.
 - **Smooth Phone Steam Guard Sign-In** — Detects when Steam requests mobile app approval, a 5-character phone code, email code, or a **scannable QR code**, with a **Cancel connection** button and live elapsed status while connecting.
 - **Single Instance & Quiet Windows Behavior** — Only one copy (and one tray icon) ever runs at a time. Auto-start with Windows is **off**; closing the window keeps Time Turner running quietly near your **Windows clock** with pop-up notifications until you manually choose **Quit completely**.
-- **Cinema Timeline × Atmospheric Glass Design** — Full-bleed game-art hero banner, subtle dynamic color-tinted frosted glass panels, circular hour-target progress ring, 24-hour multi-track timeline, and instant **Dark / Light** theme switching.
+- **Cinema Timeline × Atmospheric Glass Design** — Full-bleed game-art hero banner, subtle dynamic color-tinted frosted glass panels, and a circular hour-target progress ring.
 
 ---
 
