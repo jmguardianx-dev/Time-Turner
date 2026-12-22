@@ -29,7 +29,7 @@ export function AboutPage() {
       name: 'React, TypeScript & Lucide',
       author: 'Open Source Contributors',
       license: 'MIT',
-      desc: 'Powers the switchable Simple / Technical interface, dark and light themes, crisp iconography, and QR code sign-in display.',
+      desc: 'Powers the Cinema Glass obsidian interface, switchable Simple / Technical views, crisp iconography, and QR code sign-in display.',
       url: 'https://lucide.dev',
     },
   ];
@@ -44,14 +44,14 @@ export function AboutPage() {
             className="about-logo"
           />
           <div style={{ flex: 1, minWidth: 220 }}>
-            <h2 style={{ margin: 0, fontSize: 22, fontFamily: 'var(--font-display)', letterSpacing: '-0.02em' }}>
+            <h2 style={{ margin: 0, fontSize: 22, fontFamily: 'var(--font-serif)', letterSpacing: '-0.02em' }}>
               Time Turner
             </h2>
             <p style={{ margin: '4px 0 10px', fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 620 }}>
               A calm, personal Windows desktop companion for ArchiSteamFarm — designed so anyone can understand what is running, search games with artwork, track and cap hours across multiple games, build settings files visually, and switch to raw technical details whenever needed.
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="status-pill neutral tabular">Version 1.0.5</span>
+              <span className="status-pill neutral tabular">Version 2.0.0</span>
               <span className="status-pill ok">Developed by jmguardianx-dev</span>
               <button
                 type="button"

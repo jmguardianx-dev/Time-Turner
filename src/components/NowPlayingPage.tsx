@@ -5,7 +5,6 @@ import {
   Square,
   Plus,
   RotateCcw,
-  Sparkles,
   Terminal,
   Trash2,
   AlertTriangle,
@@ -190,29 +189,6 @@ export function NowPlayingPage({
 
   return (
     <div className="page-wrap">
-      {!connected && !engineRunning && !previewMode && (
-        <div className="notice">
-          <div className="notice-text">
-            <Sparkles size={16} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <span>
-              Want to experience the Cinema × Glass layout with real game art, timers, and the 24-hour timeline before connecting Steam?
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-sm" onClick={onTogglePreview}>
-              Preview sample data
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => onNavigate('account')}
-            >
-              Set up account
-            </button>
-          </div>
-        </div>
-      )}
-
       {needsAuth && (
         <div className="notice warn">
           <div className="notice-text">
@@ -229,7 +205,7 @@ export function NowPlayingPage({
         </div>
       )}
 
-      {/* Cinema Hero Banner (Option 2) */}
+      {/* Cinema Hero Banner */}
       <section className="cinema-hero">
         {heroArtUrl && (
           <div className="cinema-hero-art" aria-hidden="true">
@@ -253,14 +229,23 @@ export function NowPlayingPage({
 
         <div className="hero-actions">
           {!connected && !engineRunning && !previewMode ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => onNavigate('account')}
-            >
-              <Play size={15} />
-              Connect Steam
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onNavigate('account')}
+              >
+                <Play size={15} />
+                Connect Steam
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={onTogglePreview}
+              >
+                Preview sample data
+              </button>
+            </>
           ) : (
             <>
               <button type="button" className="btn btn-primary" onClick={onStartOrResume}>

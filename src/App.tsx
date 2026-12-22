@@ -1,7 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Sun,
-  Moon,
   Power,
   Terminal,
   Eye,
@@ -44,6 +42,7 @@ import {
   saveHours,
   saveSettings,
   saveTextWithDialog,
+  sendAsfStdin,
   startAsf,
   stopAsf,
   writeAsfConfigFile,
@@ -180,15 +179,15 @@ export function App() {
   useEffect(() => {
     (async () => {
       const [s, h] = await Promise.all([loadSettings(), loadHours()]);
-      // Always open in the standard Cinema Glass Simple view on launch
-      let nextSettings: AppSettings = { ...s, viewMode: 'simple' };
+      // Always open in the locked Cinema Glass Simple view on launch
+      let nextSettings: AppSettings = { ...s, theme: 'dark', viewMode: 'simple' };
       if (isTauriEnv()) {
         try {
           const result = await loadExistingFromFolder(s.account.asfFolder, nextSettings);
           if (result.loadedExisting) {
             // Load existing ASF settings first without modifying files
             if (!s.onboardingCompleted || s.games.length === 0) {
-              nextSettings = { ...result.settings, viewMode: 'simple' };
+              nextSettings = { ...result.settings, theme: 'dark', viewMode: 'simple' };
             }
           }
         } catch {
@@ -201,10 +200,10 @@ export function App() {
     })();
   }, [loadExistingFromFolder]);
 
-  // Apply theme attribute
+  // Lock pure Dark Obsidian Cinema Glass theme across the entire app
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', settings.theme);
-  }, [settings.theme]);
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }, []);
 
   // Persist settings when changed (skip during preview mode so sample data never overwrites real data)
   useEffect(() => {
@@ -265,7 +264,7 @@ export function App() {
     async (gamesList: AppSettings['games']) => {
       if (!isTauriEnv() || previewMode || !connected) return;
       const s = settingsRef.current;
-      const botName = s.account.botName || 'MainAccount';
+      const botName = botRef.current?.BotName || s.account.botName || 'MainAccount';
       if (s.mode === 'cards') {
         await asfRequest(
           s.account.ipcPort,
@@ -541,7 +540,7 @@ export function App() {
       logEvent('success', 'Resumed running sample games.');
       return;
     }
-    const botName = settings.account.botName || 'MainAccount';
+    const botName = botRef.current?.BotName || settings.account.botName || 'MainAccount';
     if (!connected) {
       pushToast('Start ArchiSteamFarm from Account & Setup first.', 'warn');
       setPage('account');
@@ -570,7 +569,7 @@ export function App() {
       logEvent('info', 'Paused all games.');
       return;
     }
-    const botName = settings.account.botName || 'MainAccount';
+    const botName = botRef.current?.BotName || settings.account.botName || 'MainAccount';
     if (!connected) return;
     try {
       await asfRequest(
@@ -764,7 +763,10 @@ export function App() {
     }
   };
 
-  const handleStartAsf = async () => {
+  const handleStartAsf = async (options?: {
+    forceWriteCredentials?: boolean;
+    method?: 'phone' | 'password';
+  }) => {
     try {
       if (connected) {
         pushToast('ArchiSteamFarm is already running and connected.', 'info');
@@ -774,30 +776,54 @@ export function App() {
       const info = await detectAsf(settings.account.asfFolder);
       setAsfInfo(info);
 
-      // Respect existing data: only create JSON files if they do not exist yet
-      if (!info.globalConfigExists) {
+      // Ensure ASF.json exists — and if explicitly picking QR sign-in while an existing file has Headless: true,
+      // switch Headless to false (saving a .bak backup) so Steam QR sign-in is allowed to appear.
+      const globalNeedsHeadlessFix =
+        options?.method === 'phone' && settings.extraGlobalJson.Headless === true;
+      if (!info.globalConfigExists || globalNeedsHeadlessFix) {
         const globalText = JSON.stringify(buildGlobalConfigObject(settings), null, 2);
         await writeAsfConfigFile(settings.account.asfFolder, 'ASF.json', globalText);
-        logEvent('info', 'Created initial ASF.json (no existing file found).');
+        logEvent(
+          'info',
+          globalNeedsHeadlessFix
+            ? 'Updated ASF.json (backup saved) to allow Steam QR sign-in.'
+            : 'Created initial ASF.json (no existing file found).'
+        );
       }
 
-      if (info.botConfigs.length === 0) {
-        const botFileName = `${settings.account.botName || 'MainAccount'}.json`;
-        const botText = JSON.stringify(buildBotConfigObject(settings), null, 2);
+      // Respect existing files by default; only write <Bot>.json when missing OR when the user explicitly
+      // submitted sign-in credentials from the setup guide (creating a .bak backup automatically).
+      if (info.botConfigs.length === 0 || options?.forceWriteCredentials) {
+        const configuredName = settings.account.botName || 'MainAccount';
+        const targetStem =
+          info.botConfigs.find((n) => n.toLowerCase() === configuredName.toLowerCase()) ||
+          configuredName;
+        const botFileName = `${targetStem}.json`;
+        const botObj = buildBotConfigObject(settings);
+        if (options?.method === 'phone') {
+          delete botObj.SteamLogin;
+          delete botObj.SteamPassword;
+        }
+        const botText = JSON.stringify(botObj, null, 2);
         await writeAsfConfigFile(settings.account.asfFolder, botFileName, botText);
-        logEvent('info', `Created initial ${botFileName} (no existing profile found).`);
+        logEvent(
+          'info',
+          info.botConfigs.length === 0
+            ? `Created initial ${botFileName} (no existing profile found).`
+            : `Updated ${botFileName} with your chosen sign-in method (backup saved).`
+        );
       }
 
       const msg = await startAsf(settings.account.asfFolder);
       pushToast(
-        info.botConfigs.length > 0
+        info.botConfigs.length > 0 && !options?.forceWriteCredentials
           ? 'Started using your existing ArchiSteamFarm files (unchanged).'
           : msg,
         'success'
       );
       logEvent(
         'success',
-        info.botConfigs.length > 0
+        info.botConfigs.length > 0 && !options?.forceWriteCredentials
           ? `Started ArchiSteamFarm using existing ${info.botConfigs[0]}.json without modifying it.`
           : msg
       );
@@ -809,9 +835,40 @@ export function App() {
     }
   };
 
-  const handleSendAuthInput = async (type: number, value: string) => {
-    const botName = settings.account.botName || 'MainAccount';
+  const handleSendAuthInput = async (type: number, value: string, options?: { silent?: boolean }) => {
+    const botName = botRef.current?.BotName || settings.account.botName || 'MainAccount';
+    const hasActiveQr = Boolean(botRef.current?.QrChallengeURL);
+    const isCancelActiveQr = type === 8 && hasActiveQr && value.trim().toUpperCase() === 'N';
+    const isConsoleReadLinePrompt = (type === 8 && !hasActiveQr) || type === 1 || type === 3 || type === 5;
+    const isMaskedPrompt = type === 2 || type === 4 || type === 6;
+
     try {
+      let sentViaStdin = false;
+      if (isConsoleReadLinePrompt && !isCancelActiveQr) {
+        sentViaStdin = await sendAsfStdin(value).catch(() => false);
+      }
+
+      if (sentViaStdin) {
+        if (!options?.silent) {
+          pushToast('Sent to Steam — checking sign-in…', 'success');
+        }
+        logEvent(
+          'info',
+          type === 8
+            ? `Selected ${value.toUpperCase() === 'Y' ? 'phone QR' : 'username & password'} sign-in.`
+            : 'Submitted Steam Guard verification input.'
+        );
+        return;
+      }
+
+      if (isMaskedPrompt) {
+        pushToast(
+          'Please save your Steam password in Account → JSON settings (or Step 3) and reconnect — ASF cannot read hidden passwords in background mode.',
+          'warn'
+        );
+        return;
+      }
+
       const res = await asfRequest(
         settings.account.ipcPort,
         'POST',
@@ -820,13 +877,17 @@ export function App() {
         settings.account.ipcPassword
       );
       if (res.ok && res.data?.Success !== false) {
-        pushToast('Sent to Steam — checking sign-in…', 'success');
+        if (!options?.silent) {
+          pushToast('Sent to Steam — checking sign-in…', 'success');
+        }
         logEvent('info', 'Submitted Steam Guard verification input.');
-      } else {
+      } else if (!options?.silent) {
         pushToast(res.data?.Message || 'Steam did not accept that input.', 'error');
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to send input.', 'error');
+      if (!options?.silent) {
+        pushToast(err instanceof Error ? err.message : 'Failed to send input.', 'error');
+      }
     }
   };
 
@@ -987,18 +1048,6 @@ export function App() {
             </button>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-icon"
-            aria-label={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`}
-            title={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`}
-            onClick={() =>
-              setSettings((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))
-            }
-          >
-            {settings.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-
           {isTauriEnv() && (
             <button
               type="button"
@@ -1071,7 +1120,7 @@ export function App() {
             onRefreshFolder={refreshAsfFolder}
             onDownloadAsf={handleDownloadAsf}
             onGenerateAndSaveJson={handleGenerateAndSaveJson}
-            onStartAsf={handleStartAsf}
+            onStartAsf={() => handleStartAsf()}
             onStopAsf={handleStopEngine}
             onSendAuthInput={handleSendAuthInput}
             onNotify={pushToast}

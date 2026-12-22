@@ -2,6 +2,16 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [2.0.0] — 2026-12-22
+
+A major reliability and visual update that fixes Steam sign-in, locks **Time Turner** strictly to its signature **Cinema Glass** dark look from launch to finish, and opens new installs directly on a clear **Guided setup** vs. **Manual / own JSON** choice.
+
+- **Fixed Steam sign-in (QR & password):** Previously, ArchiSteamFarm closed its hidden sign-in prompt immediately, leaving Steam stuck in a *Disconnected from Steam — retrying shortly* loop. Time Turner now keeps a live quiet connection to the helper so QR code requests, Steam Guard codes, and username/password sign-ins go through cleanly.
+- **Automatic QR code & saved password login:** Picking **Scan with my phone** now automatically asks Steam for your QR code without an extra click. Picking **Use username & password** saves your typed details directly into your local config file (with a `.bak` backup) before starting so sign-in finishes cleanly.
+- **Pure Cinema Glass everywhere (no generic white look):** Removed the old Light theme and theme toggle completely. Existing installs upgrade straight into the rich dark obsidian, frosted glass, and antique-gold **Cinema Glass** theme across the startup logo, Setup Guide, main dashboard, Account page, Technical view, and About page.
+- **Setup Guide dialog first on fresh installs:** New installs open straight into the Setup Guide with a clear choice right up front — **Guided setup (Recommended)** or **Manual / own JSON** — and removed redundant setup banners from **Now playing**.
+- **Cancel available anytime while connecting:** Added a **Cancel connection** button on every waiting screen of Step 4 so you can stop and go back at any moment.
+
 ## [1.0.5] — 2026-12-22
 
 Makes JSON setup much cleaner by separating **Upload** from **Generate**, and splitting **Generate** into **Mandatory** (default) and **Optional (Experts)** tabs.

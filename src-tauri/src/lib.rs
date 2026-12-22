@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +20,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct AppRuntime {
     child: Arc<Mutex<Option<Child>>>,
+    child_stdin: Arc<Mutex<Option<ChildStdin>>>,
     allow_exit: Arc<AtomicBool>,
     tray_hint_shown: Arc<AtomicBool>,
     http: reqwest::Client,
@@ -87,7 +88,13 @@ fn resolve_asf_dir(custom_path: Option<String>) -> Result<PathBuf, String> {
     default_asf_dir()
 }
 
-fn kill_managed_child(child_arc: &Arc<Mutex<Option<Child>>>) {
+fn kill_managed_child(
+    child_arc: &Arc<Mutex<Option<Child>>>,
+    stdin_arc: &Arc<Mutex<Option<ChildStdin>>>,
+) {
+    if let Ok(mut stdin_guard) = stdin_arc.lock() {
+        *stdin_guard = None;
+    }
     if let Ok(mut guard) = child_arc.lock() {
         if let Some(mut proc) = guard.take() {
             let _ = proc.kill();
@@ -96,13 +103,19 @@ fn kill_managed_child(child_arc: &Arc<Mutex<Option<Child>>>) {
     }
 }
 
-fn is_child_alive(child_arc: &Arc<Mutex<Option<Child>>>) -> bool {
+fn is_child_alive(
+    child_arc: &Arc<Mutex<Option<Child>>>,
+    stdin_arc: &Arc<Mutex<Option<ChildStdin>>>,
+) -> bool {
     if let Ok(mut guard) = child_arc.lock() {
         if let Some(proc) = guard.as_mut() {
             match proc.try_wait() {
                 Ok(None) => return true,
                 _ => {
                     *guard = None;
+                    if let Ok(mut stdin_guard) = stdin_arc.lock() {
+                        *stdin_guard = None;
+                    }
                     return false;
                 }
             }
@@ -185,7 +198,7 @@ fn detect_asf(
         config_dir: config_dir.to_string_lossy().to_string(),
         global_config_exists,
         bot_configs,
-        process_running: is_child_alive(&runtime.child),
+        process_running: is_child_alive(&runtime.child, &runtime.child_stdin),
     })
 }
 
@@ -293,7 +306,7 @@ fn extract_zip(bytes: &[u8], target_dir: &Path) -> Result<(), String> {
 
 #[tauri::command]
 fn start_asf(custom_path: Option<String>, runtime: State<'_, AppRuntime>) -> Result<String, String> {
-    if is_child_alive(&runtime.child) {
+    if is_child_alive(&runtime.child, &runtime.child_stdin) {
         return Ok("ArchiSteamFarm is already running.".to_string());
     }
 
@@ -310,8 +323,10 @@ fn start_asf(custom_path: Option<String>, runtime: State<'_, AppRuntime>) -> Res
         .map_err(|e| format!("Could not create config folder: {e}"))?;
 
     let mut cmd = Command::new(&exe);
+    // Keep stdin piped so ASF's Console.ReadLine() login/QR/Steam Guard prompts stay alive
+    // instead of instantly receiving EOF (which caused ASF to disconnect and stop in a loop).
     cmd.current_dir(&dir)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
@@ -320,15 +335,40 @@ fn start_asf(custom_path: Option<String>, runtime: State<'_, AppRuntime>) -> Res
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("Could not start ArchiSteamFarm: {e}"))?;
 
+    let stdin = child.stdin.take();
+
+    if let Ok(mut stdin_guard) = runtime.child_stdin.lock() {
+        *stdin_guard = stdin;
+    }
     if let Ok(mut guard) = runtime.child.lock() {
         *guard = Some(child);
     }
 
     Ok("ArchiSteamFarm started quietly in the background.".to_string())
+}
+
+#[tauri::command]
+fn send_asf_stdin(value: String, runtime: State<'_, AppRuntime>) -> Result<bool, String> {
+    let mut guard = runtime
+        .child_stdin
+        .lock()
+        .map_err(|_| "Could not access ArchiSteamFarm input stream.".to_string())?;
+    if let Some(stdin) = guard.as_mut() {
+        let payload = format!("{value}\r\n");
+        stdin
+            .write_all(payload.as_bytes())
+            .map_err(|e| format!("Could not send response to ArchiSteamFarm: {e}"))?;
+        stdin
+            .flush()
+            .map_err(|e| format!("Could not flush response to ArchiSteamFarm: {e}"))?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 #[tauri::command]
@@ -341,7 +381,7 @@ async fn stop_asf(port: u16, ipc_password: Option<String>, runtime: State<'_, Ap
     let _ = req.send().await;
 
     tokio::time::sleep(Duration::from_millis(800)).await;
-    kill_managed_child(&runtime.child);
+    kill_managed_child(&runtime.child, &runtime.child_stdin);
     Ok(())
 }
 
@@ -528,7 +568,7 @@ fn show_notification(app: AppHandle, title: String, body: String) -> Result<(), 
 #[tauri::command]
 fn quit_app(app: AppHandle, runtime: State<'_, AppRuntime>) {
     runtime.allow_exit.store(true, Ordering::SeqCst);
-    kill_managed_child(&runtime.child);
+    kill_managed_child(&runtime.child, &runtime.child_stdin);
     app.exit(0);
 }
 
@@ -563,7 +603,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "quit" => {
                 if let Some(state) = app.try_state::<AppRuntime>() {
                     state.allow_exit.store(true, Ordering::SeqCst);
-                    kill_managed_child(&state.child);
+                    kill_managed_child(&state.child, &state.child_stdin);
                 }
                 app.exit(0);
             }
@@ -596,12 +636,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http = reqwest::Client::builder()
-        .user_agent("TimeTurner/1.0 (https://github.com/jmguardianx-dev/Time-Turner)")
+        .user_agent("TimeTurner/2.0 (https://github.com/jmguardianx-dev/Time-Turner)")
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 
     let child = Arc::new(Mutex::new(None));
+    let child_stdin = Arc::new(Mutex::new(None));
     let allow_exit = Arc::new(AtomicBool::new(false));
     let tray_hint_shown = Arc::new(AtomicBool::new(false));
 
@@ -618,6 +659,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppRuntime {
             child: child.clone(),
+            child_stdin: child_stdin.clone(),
             allow_exit: allow_exit.clone(),
             tray_hint_shown: tray_hint_shown.clone(),
             http,
@@ -657,6 +699,7 @@ pub fn run() {
             detect_asf,
             download_asf,
             start_asf,
+            send_asf_stdin,
             stop_asf,
             write_asf_config_file,
             read_asf_config_file,

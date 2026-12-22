@@ -1,9 +1,9 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useRef, FormEvent } from 'react';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
   Download,
-  FileUp,
+  FileJson2,
   FolderOpen,
   KeyRound,
   Loader2,
@@ -12,10 +12,10 @@ import {
   Gamepad2,
   Eye,
   EyeOff,
+  Compass,
 } from 'lucide-react';
 import { AppSettings, AsfBotSnapshot, AsfFolderInfo, PageId } from '../types';
-import { applyImportedBotJson, applyImportedGlobalJson } from '../lib/defaults';
-import { isTauriEnv, pickAndReadJson, pickFolder } from '../lib/bridge';
+import { isTauriEnv, pickFolder } from '../lib/bridge';
 import { RuleToggle } from './Toggle';
 import logoUrl from '../assets/logo.png';
 
@@ -28,9 +28,12 @@ interface OnboardingWizardProps {
   onChange: (next: AppSettings) => void;
   onRefreshFolder: (overrideFolder?: string, forceImport?: boolean) => void;
   onDownloadAsf: () => Promise<void>;
-  onStartAsf: () => Promise<void>;
+  onStartAsf: (options?: {
+    forceWriteCredentials?: boolean;
+    method?: 'phone' | 'password';
+  }) => Promise<void>;
   onCancelConnect: () => Promise<void>;
-  onSendAuthInput: (type: number, value: string) => Promise<void>;
+  onSendAuthInput: (type: number, value: string, options?: { silent?: boolean }) => Promise<void>;
   onComplete: (goToPage?: PageId) => void;
   onNotify: (msg: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
 }
@@ -41,8 +44,14 @@ function summarizeLatestLog(lines: string[]): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const raw = lines[i] || '';
     const lower = raw.toLowerCase();
-    if (lower.includes('invalidpassword')) {
+    if (lower.includes('invalidpassword') || lower.includes('invalid login')) {
       return 'Steam rejected the username or password. Double-check your Steam login username (not display name, email, or Steam ID) and try again.';
+    }
+    if (lower.includes('mismatch')) {
+      return 'The phone account you scanned did not match the saved username in your config file. Switch to Manual setup or clear the username first.';
+    }
+    if (lower.includes('headless')) {
+      return 'Your existing ASF.json has Headless enabled, which turns off QR sign-in. Restart from Step 3 with Phone QR selected to update it automatically.';
     }
     if (lower.includes('ratelimit') || lower.includes('too many')) {
       return 'Steam asked for a short cooldown before trying again. You can wait or cancel and try QR sign-in.';
@@ -89,6 +98,7 @@ export function OnboardingWizard({
   const [qrRequested, setQrRequested] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [qrError, setQrError] = useState('');
+  const autoSentQrRef = useRef<'Y' | 'N' | null>(null);
 
   const desktopMode = isTauriEnv();
   const { account } = settings;
@@ -100,11 +110,31 @@ export function OnboardingWizard({
   useEffect(() => {
     if (step !== 4 || isLoggedIn || !desktopMode) {
       setElapsedSec(0);
+      autoSentQrRef.current = null;
       return;
     }
     const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(timer);
   }, [step, isLoggedIn, desktopMode]);
+
+  // Automatically answer ASF's QrCodeLogin (Y/N) prompt based on the user's Step 3 choice
+  useEffect(() => {
+    if (!desktopMode || step !== 4 || isLoggedIn || qrUrl || requiredInput !== 8) {
+      return;
+    }
+    const desired: 'Y' | 'N' = signInMethod === 'phone' ? 'Y' : 'N';
+    if (autoSentQrRef.current === desired) {
+      return;
+    }
+    autoSentQrRef.current = desired;
+    if (desired === 'Y') {
+      setQrRequested(true);
+    }
+    onSendAuthInput(8, desired, { silent: true }).catch(() => {
+      autoSentQrRef.current = null;
+      setQrRequested(false);
+    });
+  }, [desktopMode, step, isLoggedIn, qrUrl, requiredInput, signInMethod, onSendAuthInput]);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,30 +163,6 @@ export function OnboardingWizard({
     };
   }, [qrUrl]);
 
-  const handleImportExisting = async () => {
-    const picked = await pickAndReadJson();
-    if (!picked) return;
-    try {
-      const parsed = JSON.parse(picked.content);
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        onNotify('That file could not be used. Please choose your saved settings file.', 'error');
-        return;
-      }
-      const lower = picked.name.toLowerCase();
-      if (lower === 'asf.json' || 'AutoRestart' in parsed || 'IPC' in parsed || 'FarmingDelay' in parsed) {
-        onChange(applyImportedGlobalJson(settings, parsed as Record<string, unknown>));
-        onNotify('Imported your general settings.', 'success');
-      } else {
-        const botName = picked.name.replace(/\.json$/i, '');
-        onChange(applyImportedBotJson(settings, parsed as Record<string, unknown>, botName));
-        onNotify('Imported your Steam account settings.', 'success');
-      }
-      setStep(asfInfo?.installed ? 3 : 2);
-    } catch {
-      onNotify('Could not read that file. Make sure it is a valid saved settings file.', 'error');
-    }
-  };
-
   const handleDownload = async () => {
     setDownloading(true);
     try {
@@ -174,19 +180,44 @@ export function OnboardingWizard({
   };
 
   const handleConnect = async () => {
+    if (signInMethod === 'password') {
+      if (!account.steamLogin.trim() || !account.steamPassword) {
+        onNotify('Please enter both your Steam login username and password, or switch to phone QR sign-in.', 'warn');
+        return;
+      }
+    }
+    autoSentQrRef.current = null;
+    setQrRequested(signInMethod === 'phone');
     setStarting(true);
     try {
-      await onStartAsf();
+      await onStartAsf({
+        forceWriteCredentials: signInMethod === 'password',
+        method: signInMethod,
+      });
       setStep(4);
     } finally {
       setStarting(false);
     }
   };
 
+  const handleCancelAndBack = async () => {
+    setCanceling(true);
+    autoSentQrRef.current = null;
+    setQrRequested(false);
+    try {
+      await onCancelConnect();
+      setStep(3);
+    } finally {
+      setCanceling(false);
+    }
+  };
+
   const handleQrChoice = async (choice: 'Y' | 'N') => {
     setSendingInput(true);
     try {
+      autoSentQrRef.current = choice;
       setQrRequested(choice === 'Y');
+      setSignInMethod(choice === 'Y' ? 'phone' : 'password');
       await onSendAuthInput(8, choice);
     } finally {
       setSendingInput(false);
@@ -208,12 +239,12 @@ export function OnboardingWizard({
   const inputPromptText: Record<number, { heading: string; sub: string; placeholder: string; isCode?: boolean }> = {
     1: {
       heading: 'Enter your Steam username',
-      sub: 'Type the name you use to sign in to Steam.',
-      placeholder: 'Steam username',
+      sub: 'Type the exact sign-in name you use to log in to Steam (not display name or email).',
+      placeholder: 'Steam login username',
     },
     2: {
-      heading: 'Enter your Steam password',
-      sub: 'Sent directly to the helper running on your own PC.',
+      heading: 'Save your Steam password',
+      sub: 'Go back one step to save your password directly in your local settings file, then reconnect.',
       placeholder: 'Steam password',
     },
     3: {
@@ -242,7 +273,8 @@ export function OnboardingWizard({
   };
 
   return (
-    <div className="onboarding-screen" role="dialog" aria-modal="true" aria-label="First-time setup">
+    <div className="onboarding-screen" role="dialog" aria-modal="true" aria-label="Time Turner setup guide">
+      <div className="onboarding-backdrop-glow" aria-hidden="true" />
       <div className="onboarding-card">
         <div className="onboarding-top">
           <div className="onboarding-dots" aria-label={`Step ${step} of 4`}>
@@ -254,43 +286,86 @@ export function OnboardingWizard({
             ))}
           </div>
           <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }} className="tabular">
-            Step {step} of 4
+            {step === 1 ? 'Setup Guide' : `Step ${step} of 4`}
           </span>
         </div>
 
-        {/* STEP 1 — Welcome */}
+        {/* STEP 1 — Setup Guide choice: Guided vs Manual / own JSON */}
         {step === 1 && (
-          <div className="onboarding-body" style={{ textAlign: 'center', alignItems: 'center' }}>
-            <img src={logoUrl} alt="Time Turner" className="onboarding-logo" />
-            <h1 className="onboarding-title">Welcome to Time Turner</h1>
-            <p className="onboarding-lead">
-              Let's get your Steam games ready in about a minute — no black text windows and no settings files to write yourself.
-            </p>
-            <div className="onboarding-actions-stack">
+          <div className="onboarding-body">
+            <div className="onboarding-hero-center">
+              <img src={logoUrl} alt="Time Turner" className="onboarding-logo" />
+              <h1 className="onboarding-title">Welcome to Time Turner</h1>
+              <p className="onboarding-lead" style={{ textAlign: 'center' }}>
+                How would you like to set up your Steam account? You can always switch later inside Account.
+              </p>
+            </div>
+
+            <div className="choice-grid">
               <button
                 type="button"
-                className="btn btn-primary onboarding-cta"
+                className="choice-card selected"
                 onClick={() => setStep(asfInfo?.installed ? 3 : 2)}
               >
-                Get started
+                <div className="choice-icon-row">
+                  <Compass size={20} style={{ color: 'var(--accent)' }} />
+                  <span className="status-pill ok" style={{ fontSize: 11, padding: '1px 8px' }}>
+                    Recommended
+                  </span>
+                </div>
+                <div className="choice-title">Guided setup</div>
+                <div className="choice-desc">
+                  Walk through everything step by step in plain English — phone QR or password sign-in.
+                </div>
               </button>
+
               <button
                 type="button"
-                className="btn onboarding-cta"
-                onClick={handleImportExisting}
+                className="choice-card"
+                onClick={() => onComplete('account')}
               >
-                <FileUp size={15} />
-                I already have a saved settings file
+                <div className="choice-icon-row">
+                  <FileJson2 size={20} style={{ color: 'var(--accent)' }} />
+                </div>
+                <div className="choice-title">Manual / own JSON</div>
+                <div className="choice-desc">
+                  Jump straight to uploading your existing JSON file or filling in settings yourself.
+                </div>
               </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ marginTop: 6 }}
-              onClick={() => onComplete('now')}
-            >
-              Skip for now — just look around
-            </button>
+
+            {desktopMode && asfInfo && asfInfo.installed && asfInfo.botConfigs.length > 0 && (
+              <div className="onboarding-ready-box" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <CheckCircle2 size={18} style={{ color: 'var(--ok)', flexShrink: 0 }} />
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>
+                      Found existing setup ({asfInfo.botConfigs[0]}.json)
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Loaded without changing your original files.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onComplete('now')}
+                >
+                  Open with existing setup
+                </button>
+              </div>
+            )}
+
+            <div style={{ textAlign: 'center', paddingTop: 2 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onComplete('now')}
+              >
+                Skip for now — just look around
+              </button>
+            </div>
           </div>
         )}
 
@@ -300,7 +375,7 @@ export function OnboardingWizard({
             <div>
               <h1 className="onboarding-title">Get the helper ready</h1>
               <p className="onboarding-lead" style={{ marginTop: 6 }}>
-                Time Turner works together with a free, trusted helper called <strong>ArchiSteamFarm</strong> that runs quietly in the background.
+                Time Turner runs together with a free, trusted helper called <strong>ArchiSteamFarm</strong> quietly in the background.
               </p>
             </div>
 
@@ -554,35 +629,35 @@ export function OnboardingWizard({
                 <div className="onboarding-footer">
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="btn btn-danger"
+                    disabled={canceling}
+                    onClick={handleCancelAndBack}
+                  >
+                    {canceling ? 'Canceling…' : 'Cancel & go back'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
                     disabled={sendingInput}
                     onClick={() => handleQrChoice('N')}
                   >
                     Use password instead
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onComplete('now')}
-                  >
-                    Finish later
-                  </button>
                 </div>
               </>
             ) : requiredInput === 8 ? (
               <>
-                <div>
-                  <h1 className="onboarding-title">Ready to show your QR code</h1>
-                  <p className="onboarding-lead" style={{ marginTop: 6 }}>
-                    Click below to ask Steam for a fresh sign-in QR code for your phone.
+                <div style={{ textAlign: 'center', padding: '10px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                  <Loader2 size={28} className="spin" style={{ color: 'var(--accent)' }} />
+                  <h1 className="onboarding-title">
+                    {signInMethod === 'phone' ? 'Requesting QR code…' : 'Signing in with your details…'}
+                  </h1>
+                  <p className="onboarding-lead">
+                    {signInMethod === 'phone'
+                      ? 'Asking Steam for a fresh QR code for your phone. This usually takes just a few seconds.'
+                      : 'Skipping QR sign-in and connecting with your Steam username and password.'}
                   </p>
                 </div>
-                {qrRequested && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, color: 'var(--text-secondary)' }}>
-                    <Loader2 size={15} className="spin" />
-                    Waiting for Steam to send your code…
-                  </div>
-                )}
                 <div className="onboarding-actions-stack" style={{ maxWidth: '100%' }}>
                   <button
                     type="button"
@@ -603,9 +678,13 @@ export function OnboardingWizard({
                   </button>
                 </div>
                 <div className="onboarding-footer">
-                  <button type="button" className="btn btn-ghost" onClick={() => setStep(3)}>
-                    <ArrowLeft size={14} />
-                    Back
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={canceling}
+                    onClick={handleCancelAndBack}
+                  >
+                    {canceling ? 'Canceling…' : 'Cancel connection'}
                   </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onComplete('now')}>
                     Finish later
@@ -622,7 +701,14 @@ export function OnboardingWizard({
                   </p>
                 </div>
                 <div className="onboarding-footer">
-                  <span />
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={canceling}
+                    onClick={handleCancelAndBack}
+                  >
+                    {canceling ? 'Canceling…' : 'Cancel connection'}
+                  </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onComplete('now')}>
                     Finish later
                   </button>
@@ -636,28 +722,45 @@ export function OnboardingWizard({
                     {inputPromptText[requiredInput].sub}
                   </p>
                 </div>
-                <form onSubmit={handleSubmitAuth} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    type={requiredInput === 2 ? 'password' : 'text'}
-                    className="input tabular"
-                    style={{
-                      flex: '1 1 200px',
-                      letterSpacing: inputPromptText[requiredInput].isCode ? '0.14em' : undefined,
-                      textTransform: inputPromptText[requiredInput].isCode ? 'uppercase' : undefined,
-                    }}
-                    placeholder={inputPromptText[requiredInput].placeholder}
-                    value={authInput}
-                    onChange={(e) => setAuthInput(e.target.value)}
-                    autoFocus
-                  />
-                  <button type="submit" className="btn btn-primary" disabled={sendingInput || !authInput.trim()}>
-                    {sendingInput ? 'Sending…' : 'Continue'}
-                  </button>
-                </form>
+                {requiredInput === 2 ? (
+                  <div className="onboarding-actions-stack" style={{ maxWidth: '100%' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary onboarding-cta"
+                      disabled={canceling}
+                      onClick={handleCancelAndBack}
+                    >
+                      Go back & enter password
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitAuth} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      className="input tabular"
+                      style={{
+                        flex: '1 1 200px',
+                        letterSpacing: inputPromptText[requiredInput].isCode ? '0.14em' : undefined,
+                        textTransform: inputPromptText[requiredInput].isCode ? 'uppercase' : undefined,
+                      }}
+                      placeholder={inputPromptText[requiredInput].placeholder}
+                      value={authInput}
+                      onChange={(e) => setAuthInput(e.target.value)}
+                      autoFocus
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={sendingInput || !authInput.trim()}>
+                      {sendingInput ? 'Sending…' : 'Continue'}
+                    </button>
+                  </form>
+                )}
                 <div className="onboarding-footer">
-                  <button type="button" className="btn btn-ghost" onClick={() => setStep(3)}>
-                    <ArrowLeft size={14} />
-                    Back
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={canceling}
+                    onClick={handleCancelAndBack}
+                  >
+                    {canceling ? 'Canceling…' : 'Cancel connection'}
                   </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onComplete('now')}>
                     Finish later
@@ -673,7 +776,7 @@ export function OnboardingWizard({
                   </h1>
                   <p className="onboarding-lead">
                     {desktopMode
-                      ? `Waiting for Steam (${elapsedSec}s elapsed). If Steam needs your phone approval, it will appear right here.`
+                      ? `Waiting for Steam (${elapsedSec}s elapsed). If Steam needs your QR scan or phone code, it will appear right here.`
                       : 'In the Windows app, your Steam QR code or approval screen appears here automatically.'}
                   </p>
                   {desktopMode && latestReason && (
@@ -705,15 +808,7 @@ export function OnboardingWizard({
                       type="button"
                       className="btn btn-danger"
                       disabled={canceling}
-                      onClick={async () => {
-                        setCanceling(true);
-                        try {
-                          await onCancelConnect();
-                          setStep(3);
-                        } finally {
-                          setCanceling(false);
-                        }
-                      }}
+                      onClick={handleCancelAndBack}
                     >
                       {canceling ? 'Canceling…' : 'Cancel connection'}
                     </button>

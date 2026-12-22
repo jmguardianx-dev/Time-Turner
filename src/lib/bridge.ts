@@ -84,6 +84,8 @@ function mergeWithDefaults(partial: Partial<AppSettings>): AppSettings {
   return {
     ...d,
     ...partial,
+    // Lock pure Dark Obsidian Cinema Glass across the whole app
+    theme: 'dark',
     // Existing installs from v1.0.0 / v1.0.1 won't have this flag — skip the first-time wizard on updates
     onboardingCompleted:
       typeof partial.onboardingCompleted === 'boolean' ? partial.onboardingCompleted : true,
@@ -140,6 +142,11 @@ export async function stopAsf(port: number, ipcPassword?: string): Promise<void>
     port,
     ipcPassword: ipcPassword || null,
   });
+}
+
+export async function sendAsfStdin(value: string): Promise<boolean> {
+  if (!isTauriEnv()) return false;
+  return invoke<boolean>('send_asf_stdin', { value });
 }
 
 export async function readAsfConfigFile(
