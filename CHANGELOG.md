@@ -2,6 +2,17 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [1.0.4] — 2026-12-22
+
+Locks **Cinema Glass** as the standard opening layout, ensures the calm guided setup appears first on brand-new installs, and fixes slow/stuck Steam connections.
+
+- **Cinema Glass default opening view:** Time Turner always opens directly into the clean **Cinema Timeline × Atmospheric Glass** Simple view on launch (with **Technical** still one click away).
+- **Guided setup first on new installs:** Every brand-new install opens straight into the 4-step guided setup (and highlights any existing ArchiSteamFarm setup found with a one-click **Use existing setup & open** button). Updates from earlier versions skip straight in.
+- **Cancel button while connecting:** Added a real **Cancel connection** button on the setup connecting screen and **Cancel & stop** on **Now playing** so you can stop a stuck sign-in attempt immediately.
+- **Live elapsed timer & plain-English status:** Shows how long Steam has been connecting alongside the latest engine message (e.g. rejected login, cooldown wait, or timeout) so it is never a black box.
+- **Clearer Steam login labels:** Explicitly notes that Steam requires your exact **login username** — not your display nickname, email address, or 17-digit Steam ID.
+- **Automatic profile detection:** Polls `/Api/Bot/ASF` so Time Turner picks up your existing account even if it uses a custom profile filename.
+
 ## [1.0.3] — 2026-12-22
 
 Prevents duplicate app/tray instances and protects your existing ArchiSteamFarm settings files.

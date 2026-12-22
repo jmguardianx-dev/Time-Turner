@@ -23,11 +23,13 @@ interface OnboardingWizardProps {
   settings: AppSettings;
   asfInfo: AsfFolderInfo | null;
   bot: AsfBotSnapshot | null;
+  logs: string[];
   connected: boolean;
   onChange: (next: AppSettings) => void;
   onRefreshFolder: (overrideFolder?: string, forceImport?: boolean) => void;
   onDownloadAsf: () => Promise<void>;
   onStartAsf: () => Promise<void>;
+  onCancelConnect: () => Promise<void>;
   onSendAuthInput: (type: number, value: string) => Promise<void>;
   onComplete: (goToPage?: PageId) => void;
   onNotify: (msg: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
@@ -35,15 +37,42 @@ interface OnboardingWizardProps {
 
 type StepNumber = 1 | 2 | 3 | 4;
 
+function summarizeLatestLog(lines: string[]): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const raw = lines[i] || '';
+    const lower = raw.toLowerCase();
+    if (lower.includes('invalidpassword')) {
+      return 'Steam rejected the username or password. Double-check your Steam login username (not display name, email, or Steam ID) and try again.';
+    }
+    if (lower.includes('ratelimit') || lower.includes('too many')) {
+      return 'Steam asked for a short cooldown before trying again. You can wait or cancel and try QR sign-in.';
+    }
+    if (lower.includes('unable to connect') || lower.includes('timeout')) {
+      return 'Steam is slow to respond or unreachable right now. You can keep waiting or cancel and retry.';
+    }
+    if (lower.includes('disconnected')) {
+      return 'Disconnected from Steam — retrying shortly.';
+    }
+    const parts = raw.split('|');
+    if (parts.length >= 5) {
+      const msg = parts.slice(4).join(' ').trim();
+      if (msg) return msg;
+    }
+  }
+  return null;
+}
+
 export function OnboardingWizard({
   settings,
   asfInfo,
   bot,
+  logs,
   connected,
   onChange,
   onRefreshFolder,
   onDownloadAsf,
   onStartAsf,
+  onCancelConnect,
   onSendAuthInput,
   onComplete,
   onNotify,
@@ -52,6 +81,8 @@ export function OnboardingWizard({
   const [signInMethod, setSignInMethod] = useState<'phone' | 'password'>('phone');
   const [downloading, setDownloading] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [authInput, setAuthInput] = useState('');
   const [sendingInput, setSendingInput] = useState(false);
@@ -64,6 +95,16 @@ export function OnboardingWizard({
   const requiredInput = bot?.RequiredInput ?? 0;
   const qrUrl = typeof bot?.QrChallengeURL === 'string' ? bot.QrChallengeURL.trim() : '';
   const isLoggedIn = Boolean(connected && bot?.IsConnectedAndLoggedOn);
+  const latestReason = summarizeLatestLog(logs);
+
+  useEffect(() => {
+    if (step !== 4 || isLoggedIn || !desktopMode) {
+      setElapsedSec(0);
+      return;
+    }
+    const timer = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [step, isLoggedIn, desktopMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -381,18 +422,21 @@ export function OnboardingWizard({
               <div className="field-grid">
                 <div className="field">
                   <label className="field-label" htmlFor="ob-user">
-                    Steam username
+                    Steam login username
                   </label>
                   <input
                     id="ob-user"
                     type="text"
                     className="input"
-                    placeholder="Your Steam username"
+                    placeholder="Exact sign-in name (not display name)"
                     value={account.steamLogin}
                     onChange={(e) =>
                       onChange({ ...settings, account: { ...account, steamLogin: e.target.value } })
                     }
                   />
+                  <span className="field-hint">
+                    Not your profile nickname, email, or 17-digit Steam ID.
+                  </span>
                 </div>
                 <div className="field">
                   <label className="field-label" htmlFor="ob-pass">
@@ -629,15 +673,56 @@ export function OnboardingWizard({
                   </h1>
                   <p className="onboarding-lead">
                     {desktopMode
-                      ? 'This usually takes 5 to 15 seconds. If Steam needs your phone approval, it will appear right here.'
+                      ? `Waiting for Steam (${elapsedSec}s elapsed). If Steam needs your phone approval, it will appear right here.`
                       : 'In the Windows app, your Steam QR code or approval screen appears here automatically.'}
                   </p>
+                  {desktopMode && latestReason && (
+                    <div
+                      style={{
+                        marginTop: 4,
+                        padding: '9px 12px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border)',
+                        fontSize: 12.5,
+                        color: 'var(--text-secondary)',
+                        maxWidth: '100%',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {latestReason}
+                    </div>
+                  )}
+                  {desktopMode && elapsedSec >= 20 && (
+                    <div style={{ fontSize: 12, color: 'var(--warn)', maxWidth: 400 }}>
+                      Taking longer than usual? You can cancel below to double-check your Steam login username or switch to phone QR sign-in.
+                    </div>
+                  )}
                 </div>
                 <div className="onboarding-footer">
-                  <button type="button" className="btn btn-ghost" onClick={() => setStep(3)}>
-                    <ArrowLeft size={14} />
-                    Back
-                  </button>
+                  {desktopMode ? (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={canceling}
+                      onClick={async () => {
+                        setCanceling(true);
+                        try {
+                          await onCancelConnect();
+                          setStep(3);
+                        } finally {
+                          setCanceling(false);
+                        }
+                      }}
+                    >
+                      {canceling ? 'Canceling…' : 'Cancel connection'}
+                    </button>
+                  ) : (
+                    <button type="button" className="btn btn-ghost" onClick={() => setStep(3)}>
+                      <ArrowLeft size={14} />
+                      Back
+                    </button>
+                  )}
                   <button type="button" className="btn btn-primary" onClick={() => onComplete('now')}>
                     Open Time Turner
                   </button>

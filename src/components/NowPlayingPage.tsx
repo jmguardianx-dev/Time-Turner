@@ -277,7 +277,11 @@ export function NowPlayingPage({
                 onClick={previewMode ? onTogglePreview : onStopEngine}
               >
                 <Square size={14} />
-                {previewMode ? 'Exit preview' : 'Stop engine'}
+                {previewMode
+                  ? 'Exit preview'
+                  : (connected && bot && !bot.IsConnectedAndLoggedOn) || (engineRunning && !connected)
+                    ? 'Cancel & stop'
+                    : 'Stop engine'}
               </button>
             </>
           )}

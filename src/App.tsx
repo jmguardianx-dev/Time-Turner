@@ -166,17 +166,15 @@ export function App() {
   useEffect(() => {
     (async () => {
       const [s, h] = await Promise.all([loadSettings(), loadHours()]);
-      let nextSettings = s;
+      // Always open in the standard Cinema Glass Simple view on launch
+      let nextSettings: AppSettings = { ...s, viewMode: 'simple' };
       if (isTauriEnv()) {
         try {
-          const result = await loadExistingFromFolder(s.account.asfFolder, s);
+          const result = await loadExistingFromFolder(s.account.asfFolder, nextSettings);
           if (result.loadedExisting) {
-            // Only load existing files cleanly on first discovery / when user hasn't explicitly configured custom state yet
+            // Load existing ASF settings first without modifying files
             if (!s.onboardingCompleted || s.games.length === 0) {
-              nextSettings = result.settings;
-            }
-            if (!nextSettings.onboardingCompleted && result.info.botConfigs.length > 0) {
-              nextSettings = { ...nextSettings, onboardingCompleted: true };
+              nextSettings = { ...result.settings, viewMode: 'simple' };
             }
           }
         } catch {
@@ -303,14 +301,19 @@ export function App() {
         const res = await asfRequest<Record<string, AsfBotSnapshot>>(
           s.account.ipcPort,
           'GET',
-          `/Api/Bot/${encodeURIComponent(botName)}`,
+          '/Api/Bot/ASF',
           undefined,
           s.account.ipcPassword
         );
         if (res.ok && res.data?.Result) {
           setConnected(true);
           const botSnap =
-            res.data.Result[botName] || Object.values(res.data.Result)[0] || null;
+            res.data.Result[botName] ||
+            Object.entries(res.data.Result).find(
+              ([k]) => k.toLowerCase() === botName.toLowerCase()
+            )?.[1] ||
+            Object.values(res.data.Result)[0] ||
+            null;
           setBot(botSnap);
 
           // Notify on new Steam Guard prompt
@@ -1071,15 +1074,17 @@ export function App() {
           settings={settings}
           asfInfo={asfInfo}
           bot={bot}
+          logs={logs}
           connected={connected}
           onChange={setSettings}
           onRefreshFolder={refreshAsfFolder}
           onDownloadAsf={handleDownloadAsf}
           onStartAsf={handleStartAsf}
+          onCancelConnect={handleStopEngine}
           onSendAuthInput={handleSendAuthInput}
           onNotify={pushToast}
           onComplete={(goToPage) => {
-            setSettings((prev) => ({ ...prev, onboardingCompleted: true }));
+            setSettings((prev) => ({ ...prev, onboardingCompleted: true, viewMode: 'simple' }));
             setShowWizard(false);
             if (goToPage) setPage(goToPage);
           }}

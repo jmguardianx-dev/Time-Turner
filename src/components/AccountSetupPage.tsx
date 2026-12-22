@@ -465,18 +465,21 @@ export function AccountSetupPage({
         <div className="field-grid">
           <div className="field">
             <label className="field-label" htmlFor="steam-login">
-              Steam username (optional)
+              Steam login username (optional)
             </label>
             <input
               id="steam-login"
               type="text"
               className="input"
-              placeholder="Leave blank if using phone QR sign-in"
+              placeholder="Your Steam login username (not display name)"
               value={account.steamLogin}
               onChange={(e) =>
                 onChange({ ...settings, account: { ...account, steamLogin: e.target.value } })
               }
             />
+            <span className="field-hint">
+              Exact sign-in name — <strong>not</strong> your profile nickname, email, or 17-digit Steam ID.
+            </span>
           </div>
 
           <div className="field">
