@@ -5,7 +5,9 @@ import {
   buildBotConfigObject,
   buildGlobalConfigObject,
   readGameIds,
+  withoutCardFarming,
 } from './defaults';
+import { activeGameIds } from './playback';
 import { detectAsf, readAsfConfigFile, resetBotSession, writeAsfConfigFile } from './bridge';
 
 export type SignInMethod = 'phone' | 'password';
@@ -188,8 +190,23 @@ export async function prepareConfigForStart(
     patched.SteamLogin = settings.account.steamLogin.trim();
   }
 
+  // Only the chosen games may run, also in the moments before Time Turner sends its instructions
+  patched.FarmingPreferences = withoutCardFarming(patched.FarmingPreferences);
+  const active = activeGameIds(settings);
+  if (readGameIds(patched).some((id) => !active.includes(id))) patched.GamesPlayedWhileIdle = active;
+
   if (!existing || !sameContent(existing, patched)) {
     await write(file, patched, readGameIds(patched));
+  }
+
+  // ArchiSteamFarm signs in every account that is switched on, so the others must not collect cards either
+  for (const other of info.botConfigs.filter((n) => n !== name)) {
+    const raw = await readParsed(folder, `${other}.json`).catch(() => null);
+    if (raw?.Enabled !== true) continue;
+    const flag = withoutCardFarming(raw.FarmingPreferences);
+    if (flag === raw.FarmingPreferences) continue;
+    await writeAsfConfigFile(folder, `${other}.json`, pretty({ ...raw, FarmingPreferences: flag }));
+    changed.push(`${other}.json`);
   }
 
   const account = { ...next.account, botName: name };

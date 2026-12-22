@@ -76,11 +76,8 @@ export interface ScheduleRules {
 
 export interface SafetyRules {
   farmingPausedByDefault: boolean;
-  skipRefundableGames: boolean;
-  skipUnplayedGames: boolean;
   autoUnpackBoosterPacks: boolean;
   offlineFarming: boolean;
-  shutdownOnFarmingFinished: boolean;
 }
 
 export interface TradingRules {
@@ -104,8 +101,6 @@ export interface ErrorRules {
 }
 
 export interface ActionLimitRules {
-  farmingDelayMinutes: number;
-  maxFarmingHoursPerRun: number;
   loginLimiterSeconds: number;
   webLimiterMs: number;
   tradeCheckMinutes: number;
@@ -151,10 +146,6 @@ export interface AppSettings {
   linkedAccount: LinkedAccount | null;
   configSync: ConfigSync;
   stopAllOnAnyLimit: boolean;
-  runCardsAndGamesTogether: boolean;
-  mode: 'both' | 'chosen' | 'cards';
-  /** Collecting trading cards is the user's own choice since 2.2; before, it was on without asking. */
-  cardsAreOptIn: boolean;
   account: AccountSetupConfig;
   schedule: ScheduleRules;
   safety: SafetyRules;
@@ -183,13 +174,6 @@ export interface AsfFolderInfo {
   processRunning: boolean;
 }
 
-export interface AsfCardGame {
-  AppID: number;
-  GameName: string;
-  CardsRemaining: number;
-  HoursPlayed: number;
-}
-
 export interface AsfBotSnapshot {
   BotName: string;
   IsConnectedAndLoggedOn: boolean;
@@ -206,9 +190,6 @@ export interface AsfBotSnapshot {
   CardsFarmer?: {
     NowFarming: boolean;
     Paused: boolean;
-    CurrentGamesFarming: AsfCardGame[];
-    GamesToFarm: AsfCardGame[];
-    TimeRemaining?: string;
   };
   BotConfig?: Record<string, unknown>;
 }

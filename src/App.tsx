@@ -11,7 +11,6 @@ import {
 import {
   AppSettings,
   AsfBotSnapshot,
-  AsfCardGame,
   AsfFolderInfo,
   HoursStore,
   PageId,
@@ -54,7 +53,6 @@ import { SignInMethod, loadConfigFolder, prepareConfigForStart, saveConfigFiles 
 import { HourPlanField, editHourPlan, formatPlanHours, getHourPlan } from './lib/hourPlan';
 import {
   activeGameIds,
-  combineWithCards,
   evaluateRunGate,
   parseOwnsReply,
   playbackKey,
@@ -78,20 +76,11 @@ interface ToastItem {
 /** What Time Turner last told ArchiSteamFarm to run. */
 interface PlaybackState {
   key: string;
-  phase: 'none' | 'scanning' | 'cards' | 'games' | 'paused';
+  phase: 'none' | 'games' | 'paused';
   phaseSince: number;
-  /** Last moment ArchiSteamFarm was seen farming cards */
-  lastFarmingAt: number;
-  cardQueue: AsfCardGame[];
 }
 
-const IDLE_PLAYBACK: PlaybackState = {
-  key: '',
-  phase: 'none',
-  phaseSince: 0,
-  lastFarmingAt: 0,
-  cardQueue: [],
-};
+const IDLE_PLAYBACK: PlaybackState = { key: '', phase: 'none', phaseSince: 0 };
 
 const MINUTE = 60_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -113,8 +102,6 @@ export function App() {
   const [pausedByUser, setPausedByUser] = useState(false);
   const [runningIds, setRunningIds] = useState<number[]>([]);
   const [starting, setStartingState] = useState(false);
-  const [scanningCards, setScanningCards] = useState(false);
-  const [cardQueue, setCardQueue] = useState<AsfCardGame[]>([]);
   const [lookingUpNames, setLookingUpNames] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [logsSince, setLogsSince] = useState<Date | null>(null);
@@ -437,15 +424,13 @@ export function App() {
     if (previewRef.current || playbackBusyRef.current || engineBusyRef.current) return;
 
     if (!connectedRef.current || !snap || !snap.IsConnectedAndLoggedOn || snap.RequiredInput !== 0) {
-      playbackRef.current = { ...IDLE_PLAYBACK, cardQueue: playbackRef.current.cardQueue };
-      setScanningCards(false);
+      playbackRef.current = { ...IDLE_PLAYBACK };
       setPlaying([]);
       return;
     }
     if (snap.IsPlayingPossible === false) {
       // The user is playing on another device. Start over once the account is free again.
-      playbackRef.current = { ...IDLE_PLAYBACK, cardQueue: playbackRef.current.cardQueue };
-      setScanningCards(false);
+      playbackRef.current = { ...IDLE_PLAYBACK };
       setPlaying([]);
       return;
     }
@@ -456,83 +441,18 @@ export function App() {
       const paused = pausedRef.current || !evaluateRunGate(s, hoursRef.current).allowed;
       const key = playbackKey(s, paused);
       const ids = activeGameIds(s);
+      const st = playbackRef.current;
       const farmer = snap.CardsFarmer;
-      const farming = Boolean(farmer?.NowFarming);
-      const now = Date.now();
-      let st = playbackRef.current;
-      const enter = (phase: PlaybackState['phase'], queue = st.cardQueue) => {
-        st = { key, phase, phaseSince: Date.now(), lastFarmingAt: 0, cardQueue: queue };
-        playbackRef.current = st;
-        setCardQueue(queue);
-      };
-      const resumeCards = () => api('POST', botPath('Resume'), undefined, 90);
+      // Something resumed card collecting, for example a typed command: take control back
+      const strayed =
+        farmer != null && (!farmer.Paused || farmer.NowFarming) && Date.now() - st.phaseSince > 20_000;
 
-      if (paused) {
-        if (st.key !== key || (farmer && !farmer.Paused && now - st.phaseSince > 20_000)) {
-          await stopAllGames(snap);
-          enter('paused');
-        }
-        setPlaying([]);
-        return;
+      if (st.key !== key || strayed) {
+        if (!paused && ids.length > 0) await sendPlay(snap.BotName, ids);
+        else await stopAllGames(snap);
+        playbackRef.current = { key, phase: paused ? 'paused' : 'games', phaseSince: Date.now() };
       }
-
-      const wantsScan = s.mode === 'both' && s.runCardsAndGamesTogether;
-      const wantsCardsFirst = s.mode === 'both' && !s.runCardsAndGamesTogether;
-
-      if (st.key !== key) {
-        const cardsKnown = st.key.startsWith('together:') && st.phase === 'games';
-        if (s.mode === 'chosen' || (wantsScan && cardsKnown)) {
-          // Only the list of games changed: no need to look for cards again
-          const list = wantsScan ? combineWithCards(ids, st.cardQueue) : ids;
-          if (list.length > 0) await sendPlay(snap.BotName, list);
-          else await stopAllGames(snap);
-          const since = st.phaseSince;
-          enter('games', wantsScan ? st.cardQueue : []);
-          if (cardsKnown) st.phaseSince = since;
-        } else if (wantsCardsFirst && st.key.startsWith('cards-first:') && st.phase === 'games') {
-          const since = st.phaseSince;
-          if (ids.length > 0) await sendPlay(snap.BotName, ids);
-          else await stopAllGames(snap);
-          enter('games', []);
-          st.phaseSince = since;
-        } else if (wantsCardsFirst && st.phase === 'cards' && st.key.startsWith('cards-first:')) {
-          playbackRef.current = st = { ...st, key };
-        } else {
-          await resumeCards();
-          enter(wantsScan ? 'scanning' : 'cards', []);
-        }
-      } else if (st.phase === 'scanning') {
-        const queue = farmer?.GamesToFarm || [];
-        const waited = now - st.phaseSince;
-        if (farming || waited > 90_000 || (waited > 45_000 && queue.length === 0)) {
-          const list = combineWithCards(ids, queue);
-          if (list.length > 0) await sendPlay(snap.BotName, list);
-          else await stopAllGames(snap);
-          enter('games', queue);
-        }
-      } else if (st.phase === 'cards') {
-        if (farming) st.lastFarmingAt = now;
-        const quietSince = Math.max(st.phaseSince, st.lastFarmingAt);
-        const queueEmpty = (farmer?.GamesToFarm || []).length === 0;
-        if (wantsCardsFirst && !farming && queueEmpty && now - quietSince > 90_000 && ids.length > 0) {
-          await sendPlay(snap.BotName, ids);
-          enter('games', []);
-          logEvent('info', 'No trading cards left to collect. Running your chosen games now.');
-        }
-      } else if (
-        (wantsScan && now - st.phaseSince > 60 * MINUTE) ||
-        (wantsCardsFirst && now - st.phaseSince > 8 * 60 * MINUTE)
-      ) {
-        // Look again: cards were collected, or new games were bought
-        await resumeCards();
-        enter(wantsScan ? 'scanning' : 'cards', []);
-      }
-
-      if (st.phase === 'games') {
-        setPlaying(wantsScan ? combineWithCards(ids, st.cardQueue) : ids);
-      } else {
-        setPlaying((botRef.current?.CardsFarmer?.CurrentGamesFarming || []).map((g) => g.AppID));
-      }
+      setPlaying(paused ? [] : ids);
     } catch (err) {
       // Forget the state so the next status check tries again
       if (playbackRef.current.key !== '') {
@@ -542,11 +462,10 @@ export function App() {
       setPlaying([]);
     } finally {
       playbackBusyRef.current = false;
-      setScanningCards(playbackRef.current.phase === 'scanning');
     }
   }, [api, sendPlay, stopAllGames, setPlaying, logEvent]);
 
-  // Apply changes to games, mode or schedule right away instead of waiting for the next status check
+  // Apply changes to games or schedule right away instead of waiting for the next status check
   const wantedKey = playbackKey(settings, pausedByUser || !evaluateRunGate(settings, hours).allowed);
   useEffect(() => {
     if (hydrated) syncPlayback();
@@ -633,7 +552,6 @@ export function App() {
     if (engineBusyRef.current) return;
     engineBusyRef.current = true;
     setStarting(false);
-    setScanningCards(false);
     try {
       await stopEngine();
       setEngineError('');
@@ -980,7 +898,7 @@ export function App() {
       const sample = buildSamplePreviewData();
       previewRef.current = true;
       setPreviewMode(true);
-      setSettings((prev) => ({ ...prev, mode: 'chosen', games: sample.games }));
+      setSettings((prev) => ({ ...prev, games: sample.games }));
       setHours(sample.hours);
       setBot(sample.bot);
       setLogs(sample.logs);
@@ -1002,9 +920,8 @@ export function App() {
   };
 
   const handleStartOrResume = async () => {
-    // One press is enough: pressing again would throw away the card check and begin it from zero
+    // One press is enough
     if (startingRef.current) return;
-    const wasPaused = pausedRef.current;
     setPaused(false);
     if (previewMode) {
       pushToast('Resumed all sample games.', 'success');
@@ -1023,8 +940,6 @@ export function App() {
       }
       return;
     }
-    // A card check that is already going on leads to the same result, so let it finish
-    if (!wasPaused && playbackRef.current.phase === 'scanning') return;
     // Instructions sent by a status check may still be on their way
     for (let i = 0; i < 100 && playbackBusyRef.current; i++) await sleep(200);
     if (!startingRef.current) return; // paused or disconnected in the meantime
@@ -1273,19 +1188,6 @@ export function App() {
     return () => clearTimeout(giveUp);
   }, [starting, gamesRunning, startBlocked, setStarting, logEvent, pushToast]);
 
-  // While games run together the farmer itself is paused, so show the queue found beforehand
-  const shownBot: AsfBotSnapshot | null =
-    bot?.CardsFarmer && !previewMode && cardQueue.length > 0 && bot.CardsFarmer.GamesToFarm.length === 0
-      ? {
-          ...bot,
-          CardsFarmer: {
-            ...bot.CardsFarmer,
-            GamesToFarm: cardQueue,
-            CurrentGamesFarming: cardQueue.filter((c) => runningIds.includes(c.AppID)),
-          },
-        }
-      : bot;
-
   const chipTone =
     signIn.phase === 'connected' ? 'ok' : signIn.phase === 'failed' ? 'danger' : signIn.phase === 'stopped' ? '' : 'warn';
   const chipText = previewMode
@@ -1458,14 +1360,13 @@ export function App() {
           <NowPlayingPage
             settings={settings}
             hours={hours}
-            bot={shownBot}
+            bot={bot}
             signIn={signIn}
             accountName={accountName}
             gate={gate}
             runningIds={runningIds}
             pausedByUser={pausedByUser}
-            starting={!pausedByUser && (starting || (scanningCards && runningIds.length === 0))}
-            scanningCards={scanningCards}
+            starting={!pausedByUser && starting}
             previewMode={previewMode}
             selectedAppId={selectedAppId}
             onSelectGame={setSelectedAppId}

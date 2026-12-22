@@ -1,4 +1,4 @@
-import { AppSettings, AsfCardGame, HoursStore } from '../types';
+import { AppSettings, HoursStore } from '../types';
 import { MAX_SIMULTANEOUS_GAMES, evaluateSchedule, formatHoursShort, todayKey } from './defaults';
 
 export interface RunGate {
@@ -25,28 +25,15 @@ export function evaluateRunGate(settings: AppSettings, hours: HoursStore, now = 
 }
 
 export function activeGameIds(settings: AppSettings): number[] {
-  if (settings.mode === 'cards') return [];
   return settings.games
     .filter((g) => g.enabled && !g.limitReached)
     .map((g) => g.appId)
     .slice(0, MAX_SIMULTANEOUS_GAMES);
 }
 
-/** Chosen games first, then card games, within Steam's limit of 32 at once. */
-export function combineWithCards(ids: number[], cards: AsfCardGame[]): number[] {
-  return Array.from(new Set([...ids, ...cards.map((c) => c.AppID).filter((id) => id > 0)])).slice(
-    0,
-    MAX_SIMULTANEOUS_GAMES
-  );
-}
-
 /** What should be running, as text. When it changes, new instructions go to ArchiSteamFarm. */
 export function playbackKey(settings: AppSettings, paused: boolean): string {
-  if (paused) return 'paused';
-  const ids = activeGameIds(settings).join(',');
-  if (settings.mode === 'cards') return 'cards';
-  if (settings.mode === 'chosen') return `chosen:${ids}`;
-  return `${settings.runCardsAndGamesTogether ? 'together' : 'cards-first'}:${ids}`;
+  return paused ? 'paused' : `games:${activeGameIds(settings).join(',')}`;
 }
 
 export interface OwnedGame {

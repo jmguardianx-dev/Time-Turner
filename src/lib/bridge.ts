@@ -88,17 +88,13 @@ export async function saveHours(hours: HoursStore): Promise<void> {
 
 function mergeWithDefaults(partial: Partial<AppSettings>): AppSettings {
   const d = createDefaultSettings();
-  // Earlier versions ran every game with trading cards left without asking. Turn that off once where the
-  // old default was never changed; whoever wants it can switch it on under Rules.
-  const oldCardDefault =
-    !partial.cardsAreOptIn &&
-    (partial.mode ?? 'both') === 'both' &&
-    partial.runCardsAndGamesTogether !== false;
+  // Earlier versions could also run games for their trading cards; drop those settings
+  for (const old of ['mode', 'runCardsAndGamesTogether', 'cardsAreOptIn']) {
+    delete (partial as Record<string, unknown>)[old];
+  }
   return {
     ...d,
     ...partial,
-    ...(oldCardDefault ? { mode: d.mode, runCardsAndGamesTogether: d.runCardsAndGamesTogether } : {}),
-    cardsAreOptIn: true,
     // Lock pure Dark Obsidian Cinema Glass across the whole app
     theme: 'dark',
     // Earlier versions marked the guide as finished even when sign-in never worked, and their settings

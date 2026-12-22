@@ -9,7 +9,7 @@ export function AboutPage() {
       name: 'ArchiSteamFarm',
       author: 'JustArchiNET',
       license: 'Apache 2.0',
-      desc: 'Runs the games, collects the cards and signs in to Steam. Time Turner controls it.',
+      desc: 'Signs in to Steam and runs the games you chose. Time Turner controls it.',
       url: 'https://github.com/JustArchiNET/ArchiSteamFarm',
     },
     {

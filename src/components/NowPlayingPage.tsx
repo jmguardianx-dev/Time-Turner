@@ -40,7 +40,6 @@ interface NowPlayingPageProps {
   pausedByUser: boolean;
   /** Start was pressed or happens by itself, and no game runs yet */
   starting: boolean;
-  scanningCards: boolean;
   previewMode: boolean;
   selectedAppId: number | null;
   onSelectGame: (appId: number) => void;
@@ -66,7 +65,6 @@ export function NowPlayingPage({
   runningIds,
   pausedByUser,
   starting,
-  scanningCards,
   previewMode,
   selectedAppId,
   onSelectGame,
@@ -86,7 +84,6 @@ export function NowPlayingPage({
   const engineOff = signIn.phase === 'stopped' || signIn.phase === 'failed';
 
   const activeGames = settings.games.filter((g) => g.enabled && !g.limitReached);
-  const cardFarmingCurrent = bot?.CardsFarmer?.CurrentGamesFarming || [];
 
   const todayTotalSeconds = Object.values(hours.games).reduce(
     (sum, g) => sum + (g.dailySeconds?.[today] || 0),
@@ -112,11 +109,7 @@ export function NowPlayingPage({
 
   if (previewMode) {
     statusTone = 'ok';
-    const cardsLabel =
-      settings.mode !== 'chosen' && cardFarmingCurrent.length > 0
-        ? ` + ${cardFarmingCurrent.length} card game`
-        : '';
-    heroEyebrow = `Sample preview · ${activeGames.length} ${activeGames.length === 1 ? 'game' : 'games'}${cardsLabel} running`;
+    heroEyebrow = `Sample preview · ${activeGames.length} ${activeGames.length === 1 ? 'game' : 'games'} running`;
     heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
     heroSub = 'The hours here are made up, so you can look around safely.';
   } else if (needsAuth) {
@@ -139,7 +132,7 @@ export function NowPlayingPage({
       statusTone = 'warn';
       heroEyebrow = `Connected as ${accountName} · Paused`;
       heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-      heroSub = 'Press Resume all to continue your games and card collecting.';
+      heroSub = 'Press Resume all to continue your games.';
     } else if (bot?.IsPlayingPossible === false) {
       statusTone = 'warn';
       heroEyebrow = `Connected as ${accountName}`;
@@ -149,27 +142,16 @@ export function NowPlayingPage({
       statusTone = 'warn';
       heroEyebrow = `Connected as ${accountName}`;
       heroHeadline = 'Starting your games…';
-      heroSub = scanningCards
-        ? 'Checking your account for games with trading cards left. This can take a minute or two.'
-        : 'Sending your games to Steam.';
+      heroSub = 'Sending your games to Steam.';
     } else if (runningIds.length > 0) {
       statusTone = 'ok';
       heroEyebrow = `Connected as ${accountName}`;
-      // Count the chosen games shown below; the ones added for trading cards are mentioned separately
-      const chosen = runningIds.filter((id) => activeGames.some((g) => g.appId === id)).length;
-      const cards = runningIds.length - chosen;
-      const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-      heroHeadline = chosen > 0 ? `${count(chosen, 'game')} running` : `${count(cards, 'card game')} running`;
-      heroSub =
-        (chosen > 0 && cards > 0 ? `Plus ${count(cards, 'other game')} running for trading cards. ` : '') +
-        `${formatHoursShort(todayTotalSeconds)} logged today.`;
+      heroHeadline = `${runningIds.length} ${runningIds.length === 1 ? 'game' : 'games'} running`;
+      heroSub = `${formatHoursShort(todayTotalSeconds)} logged today.`;
     } else {
       heroEyebrow = `Connected as ${accountName}`;
       heroHeadline = 'No games running';
-      heroSub =
-        settings.mode === 'chosen'
-          ? 'Add a game or switch one on to start.'
-          : 'Checking your account for games with trading cards left. This can take a minute or two.';
+      heroSub = 'Add a game or switch one on to start.';
     }
   } else if (signIn.phase === 'failed') {
     statusTone = 'warn';
@@ -205,16 +187,7 @@ export function NowPlayingPage({
     !pausedByUser &&
     (previewMode || (online && runningIds.includes(game.appId)));
 
-  const startLabel = !online ? 'Connecting…' : scanningCards ? 'Checking for cards…' : 'Starting…';
-
-  const combinedStatusText =
-    settings.mode === 'chosen'
-      ? 'Running only the games you chose'
-      : settings.mode === 'cards'
-        ? 'Collecting trading cards only'
-        : settings.runCardsAndGamesTogether
-          ? 'Running your games and trading card games together'
-          : 'Collecting trading cards first, then running your games';
+  const startLabel = online ? 'Starting…' : 'Connecting…';
 
   return (
     <div className="page-wrap">
@@ -455,16 +428,8 @@ export function NowPlayingPage({
                 <div className="combined-strip">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                     <Layers size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                    {combinedStatusText}
+                    Only the games on this page run
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ height: 24, padding: '0 8px' }}
-                    onClick={() => onNavigate('rules')}
-                  >
-                    Edit
-                  </button>
                 </div>
 
                 <div className="focus-actions">

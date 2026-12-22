@@ -41,9 +41,6 @@ export function createDefaultSettings(): AppSettings {
     linkedAccount: null,
     configSync: { files: {}, gameIds: [] },
     stopAllOnAnyLimit: false,
-    runCardsAndGamesTogether: false,
-    mode: 'chosen',
-    cardsAreOptIn: true,
     account: {
       asfFolder: '',
       botName: 'MainAccount',
@@ -66,11 +63,8 @@ export function createDefaultSettings(): AppSettings {
     },
     safety: {
       farmingPausedByDefault: false,
-      skipRefundableGames: true,
-      skipUnplayedGames: false,
       autoUnpackBoosterPacks: false,
       offlineFarming: false,
-      shutdownOnFarmingFinished: false,
     },
     trading: {
       acceptGifts: false,
@@ -91,8 +85,6 @@ export function createDefaultSettings(): AppSettings {
       pauseOnRepeatedErrors: false,
     },
     limits: {
-      farmingDelayMinutes: 15,
-      maxFarmingHoursPerRun: 8,
       loginLimiterSeconds: 10,
       webLimiterMs: 300,
       tradeCheckMinutes: 60,
@@ -142,15 +134,19 @@ function keepUnknownBits(raw: unknown, known: number): number {
   return typeof raw === 'number' && Number.isInteger(raw) ? raw & ~known : 0;
 }
 
+/**
+ * Left alone, ArchiSteamFarm runs every game with trading cards left as soon as it signs in. These options
+ * switch that off: 1 keeps it paused from the start, and 8 limits it to a list that stays empty, so nothing
+ * runs even if it is resumed. Option 2 would sign out because there is nothing left to do.
+ */
+export function withoutCardFarming(raw: unknown): number {
+  return (keepUnknownBits(raw, 2) | 1 | 8) >>> 0;
+}
+
 /** Bitmask builders matching ArchiSteamFarm 7.x source exactly */
 export function buildFarmingPreferencesFlag(settings: AppSettings): number {
-  let flag = keepUnknownBits(settings.extraBotJson.FarmingPreferences, 1 | 2 | 16 | 32 | 256);
-  if (settings.safety.farmingPausedByDefault) flag |= 1;
-  if (settings.safety.shutdownOnFarmingFinished) flag |= 2;
-  if (settings.safety.skipRefundableGames) flag |= 16;
-  if (settings.safety.skipUnplayedGames) flag |= 32;
-  if (settings.safety.autoUnpackBoosterPacks) flag |= 256;
-  return flag;
+  const flag = keepUnknownBits(settings.extraBotJson.FarmingPreferences, 256);
+  return withoutCardFarming(settings.safety.autoUnpackBoosterPacks ? flag | 256 : flag);
 }
 
 export function buildTradingPreferencesFlag(settings: AppSettings): number {
@@ -175,12 +171,10 @@ export function buildGlobalConfigObject(settings: AppSettings): Record<string, u
   const base: Record<string, unknown> = {
     ...settings.extraGlobalJson,
     AutoRestart: settings.errors.autoRestartOnCrash,
-    FarmingDelay: clampInt(settings.limits.farmingDelayMinutes, 1, 255),
     GiftsLimiterDelay: clampInt(settings.limits.giftsLimiterSeconds, 0, 255),
     Headless: false,
     IPC: true,
     LoginLimiterDelay: clampInt(settings.limits.loginLimiterSeconds, 0, 255),
-    MaxFarmingTime: clampInt(settings.limits.maxFarmingHoursPerRun, 1, 255),
     UpdateChannel: settings.account.updateChannel,
     WebLimiterDelay: clampInt(settings.limits.webLimiterMs, 0, 65535),
   };
@@ -202,13 +196,10 @@ export function buildGlobalConfigObject(settings: AppSettings): Record<string, u
 
 /** Generates <BotName>.json from friendly Time Turner settings */
 export function buildBotConfigObject(settings: AppSettings): Record<string, unknown> {
-  const activeGameIds =
-    settings.mode === 'cards'
-      ? []
-      : settings.games
-          .filter((g) => g.enabled && !g.limitReached)
-          .slice(0, MAX_SIMULTANEOUS_GAMES)
-          .map((g) => g.appId);
+  const activeGameIds = settings.games
+    .filter((g) => g.enabled && !g.limitReached)
+    .slice(0, MAX_SIMULTANEOUS_GAMES)
+    .map((g) => g.appId);
 
   const onlineStatus = settings.safety.offlineFarming ? 0 : settings.account.onlineStatus;
 
@@ -260,10 +251,8 @@ export function applyImportedGlobalJson(
   const next = structuredClone(current);
   const handled = new Set([
     'AutoRestart',
-    'FarmingDelay',
     'GiftsLimiterDelay',
     'LoginLimiterDelay',
-    'MaxFarmingTime',
     'WebLimiterDelay',
     'SteamOwnerID',
     's_SteamOwnerID',
@@ -272,10 +261,8 @@ export function applyImportedGlobalJson(
   ]);
 
   if (typeof raw.AutoRestart === 'boolean') next.errors.autoRestartOnCrash = raw.AutoRestart;
-  if (typeof raw.FarmingDelay === 'number') next.limits.farmingDelayMinutes = raw.FarmingDelay;
   if (typeof raw.GiftsLimiterDelay === 'number') next.limits.giftsLimiterSeconds = raw.GiftsLimiterDelay;
   if (typeof raw.LoginLimiterDelay === 'number') next.limits.loginLimiterSeconds = raw.LoginLimiterDelay;
-  if (typeof raw.MaxFarmingTime === 'number') next.limits.maxFarmingHoursPerRun = raw.MaxFarmingTime;
   if (typeof raw.WebLimiterDelay === 'number') next.limits.webLimiterMs = raw.WebLimiterDelay;
   const rawOwner = raw.s_SteamOwnerID ?? raw.SteamOwnerID;
   if (typeof rawOwner === 'number' || typeof rawOwner === 'string') {
@@ -338,10 +325,6 @@ export function applyImportedBotJson(
 
   if (typeof raw.FarmingPreferences === 'number') {
     const f = raw.FarmingPreferences;
-    next.safety.farmingPausedByDefault = Boolean(f & 1);
-    next.safety.shutdownOnFarmingFinished = Boolean(f & 2);
-    next.safety.skipRefundableGames = Boolean(f & 16);
-    next.safety.skipUnplayedGames = Boolean(f & 32);
     next.safety.autoUnpackBoosterPacks = Boolean(f & 256);
   }
 
@@ -386,9 +369,6 @@ export function applyImportedBotJson(
       ];
     } else {
       next.games = merged;
-    }
-    if (merged.length > 0 && next.mode === 'cards') {
-      next.mode = 'both';
     }
   }
 
@@ -627,16 +607,8 @@ export function buildSamplePreviewData(): {
     HasMobileAuthenticator: false,
     RequiredInput: 0,
     CardsFarmer: {
-      NowFarming: true,
-      Paused: false,
-      CurrentGamesFarming: [
-        { AppID: 105600, GameName: 'Terraria', CardsRemaining: 2, HoursPlayed: 1.8 },
-      ],
-      GamesToFarm: [
-        { AppID: 105600, GameName: 'Terraria', CardsRemaining: 2, HoursPlayed: 1.8 },
-        { AppID: 239140, GameName: 'Dying Light', CardsRemaining: 3, HoursPlayed: 0.4 },
-      ],
-      TimeRemaining: '02:30:00',
+      NowFarming: false,
+      Paused: true,
     },
   };
 
@@ -645,7 +617,6 @@ export function buildSamplePreviewData(): {
     '2026-12-22 10:00:02|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|Start() Starting...',
     '2026-12-22 10:00:04|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|OnLoggedOn() Successfully logged on!',
     '2026-12-22 10:00:06|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|Idle() Now idling: 413150, 367520, 1145360',
-    '2026-12-22 10:00:08|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|StartFarming() Now farming: Terraria (105600)',
     '2026-12-22 11:18:22|ArchiSteamFarm-7.0.0.12|WARN|TimeTurner|Portal 2 (620) hit its 4h target limit, removed from active list.',
   ];
 

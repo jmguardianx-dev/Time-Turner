@@ -47,53 +47,6 @@ export function RulesSchedulePage({
   return (
     <div className="page-wrap">
       <section className="panel">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-          <div>
-            <h2 className="panel-title">Mode & hour-limit behavior</h2>
-            <p className="panel-desc">
-              What runs, and what happens when a game reaches its hour limit.
-            </p>
-          </div>
-          <div className="segmented" role="group" aria-label="Running mode">
-            <button
-              type="button"
-              className={settings.mode === 'both' ? 'active brass' : ''}
-              onClick={() => onChange({ ...settings, mode: 'both' })}
-            >
-              Both cards & games
-            </button>
-            <button
-              type="button"
-              className={settings.mode === 'chosen' ? 'active brass' : ''}
-              onClick={() => onChange({ ...settings, mode: 'chosen' })}
-            >
-              Chosen games only
-            </button>
-            <button
-              type="button"
-              className={settings.mode === 'cards' ? 'active brass' : ''}
-              onClick={() => onChange({ ...settings, mode: 'cards' })}
-            >
-              Trading cards only
-            </button>
-          </div>
-        </div>
-
-        {settings.mode === 'both' && (
-          <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-            <RuleToggle
-              checked={settings.runCardsAndGamesTogether}
-              onChange={(runCardsAndGamesTogether) =>
-                onChange({ ...settings, runCardsAndGamesTogether })
-              }
-              label="Run card games and chosen games at the same time"
-              description="Every game with cards left also gains hours, and you may get few or no cards this way. Leave this off to collect cards first and run your games afterwards."
-            />
-          </div>
-        )}
-      </section>
-
-      <section className="panel">
         <div className="panel-header">
           <div>
             <h2 className="panel-title">Time schedule</h2>
@@ -312,22 +265,6 @@ export function RulesSchedulePage({
           </div>
         </div>
         <RuleToggle
-          checked={safety.skipRefundableGames}
-          onChange={(skipRefundableGames) =>
-            onChange({ ...settings, safety: { ...safety, skipRefundableGames } })
-          }
-          label="Skip newly bought games you might refund"
-          description="Leaves out games with under 2 hours played, so you can still ask Steam for a refund."
-        />
-        <RuleToggle
-          checked={safety.skipUnplayedGames}
-          onChange={(skipUnplayedGames) =>
-            onChange({ ...settings, safety: { ...safety, skipUnplayedGames } })
-          }
-          label="Skip games you have never launched"
-          description="Leaves them out until you have played them once yourself."
-        />
-        <RuleToggle
           checked={safety.offlineFarming}
           onChange={(offlineFarming) =>
             onChange({ ...settings, safety: { ...safety, offlineFarming } })
@@ -350,14 +287,6 @@ export function RulesSchedulePage({
           }
           label="Start paused"
           description="Wait for you to press Resume before running anything."
-        />
-        <RuleToggle
-          checked={safety.shutdownOnFarmingFinished}
-          onChange={(shutdownOnFarmingFinished) =>
-            onChange({ ...settings, safety: { ...safety, shutdownOnFarmingFinished } })
-          }
-          label="Sign out when all cards are done"
-          description="Disconnects your account once no trading cards remain. Your chosen games stop too."
         />
       </section>
 
@@ -465,50 +394,6 @@ export function RulesSchedulePage({
                 }
               />
               <span className="slider-val">{limits.webLimiterMs} ms</span>
-            </div>
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="lim-farm">
-              Check card drops every
-            </label>
-            <div className="slider-row">
-              <input
-                id="lim-farm"
-                type="range"
-                min={5}
-                max={60}
-                value={limits.farmingDelayMinutes}
-                onChange={(e) =>
-                  onChange({
-                    ...settings,
-                    limits: { ...limits, farmingDelayMinutes: Number(e.target.value) },
-                  })
-                }
-              />
-              <span className="slider-val">{limits.farmingDelayMinutes} min</span>
-            </div>
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="lim-max">
-              Max single card-farming run before rotating
-            </label>
-            <div className="slider-row">
-              <input
-                id="lim-max"
-                type="range"
-                min={1}
-                max={24}
-                value={limits.maxFarmingHoursPerRun}
-                onChange={(e) =>
-                  onChange({
-                    ...settings,
-                    limits: { ...limits, maxFarmingHoursPerRun: Number(e.target.value) },
-                  })
-                }
-              />
-              <span className="slider-val">{limits.maxFarmingHoursPerRun} hrs</span>
             </div>
           </div>
 

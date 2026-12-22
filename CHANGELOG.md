@@ -6,8 +6,8 @@ Downloads for every version are on the [releases page](https://github.com/jmguar
 
 - Enter the hours Steam shows for a game now and the target you want. Time Turner shows the difference, runs the game for that long and stops it.
 - You can also just set the hours to run. Type any number, or use the - and + buttons to change it by half an hour.
-- Only the games you chose run. Before this, every game with trading cards left also ran without asking. Updating turns that off. To collect cards, turn it on in Rules & schedule.
-- Now playing counts the games you chose. Card games are mentioned separately when you collect cards.
+- Only the games you chose run. Before this, every game with trading cards left also ran without asking. Collecting cards is gone from the app, along with its settings.
+- ASF is told not to start games by itself, so nothing else runs while it signs in. This changes one setting (FarmingPreferences) in your account file the next time you connect, and a backup is kept.
 - Removed the 24-hour timeline and the trading card list from Now playing.
 - Game pictures and the large banner are sharper.
 - Running a game again after it reaches its limit keeps its logged hours.

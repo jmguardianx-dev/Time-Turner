@@ -23,7 +23,7 @@
   <img src="docs/assets/screenshot-now-playing.png" alt="The Now playing page with sample games" width="100%" />
 </p>
 
-[ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) (ASF) runs Steam games in the background to collect trading cards and playtime. It normally lives in a black text window and wants its settings written by hand in JSON. I wanted something I could click, so Time Turner starts ASF in the background, writes the settings files and shows what is running. It is built for one Steam account.
+[ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) (ASF) runs Steam games in the background to collect trading cards and playtime. Time Turner uses it for playtime only. It normally lives in a black text window and wants its settings written by hand in JSON. I wanted something I could click, so Time Turner starts ASF in the background, writes the settings files and shows what is running. It is built for one Steam account.
 
 ## What it does
 
@@ -32,7 +32,7 @@
 - Counts hours per game for this session, today and all time, and saves them to a CSV file if you want a copy.
 - Works out how long to run a game from the hours you have and the hours you want.
 - Stops a game when it reaches the hour limit you set. The others carry on, unless you tell it to stop everything.
-- Runs only the games you chose. Collecting trading cards is off until you turn it on under Rules & schedule. It also adds playtime to every game that still has cards to drop.
+- Runs only the games you chose. ASF normally also runs every game that still has trading cards to drop. Time Turner switches that off in its settings, and there is no option to turn it back on.
 - Sticks to the days and hours you allow, with a daily cap if you set one.
 - Signs in with a QR code, phone approval, a Steam Guard code, or your login name and password.
 - Reads the ASF settings files you already have, and keeps a backup before changing one.
