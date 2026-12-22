@@ -36,7 +36,7 @@ interface AccountSetupPageProps {
   bot: AsfBotSnapshot | null;
   connected: boolean;
   onChange: (next: AppSettings) => void;
-  onRefreshFolder: () => void;
+  onRefreshFolder: (overrideFolder?: string, forceImport?: boolean) => void;
   onDownloadAsf: () => Promise<void>;
   onGenerateAndSaveJson: () => Promise<void>;
   onStartAsf: () => Promise<void>;
@@ -175,8 +175,7 @@ export function AccountSetupPage({
     const folder = await pickFolder();
     if (!folder) return;
     onChange({ ...settings, account: { ...account, asfFolder: folder } });
-    onNotify('ArchiSteamFarm folder updated.', 'success');
-    setTimeout(onRefreshFolder, 150);
+    onRefreshFolder(folder, true);
   };
 
   const handleDownload = async () => {
@@ -665,17 +664,30 @@ export function AccountSetupPage({
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onSwitchToTechnical}>
-            <Code2 size={14} />
-            Inspect generated JSON ({Object.keys(globalJsonPreview).length + Object.keys(botJsonPreview).length} fields)
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onSwitchToTechnical}>
+              <Code2 size={14} />
+              Inspect JSON ({Object.keys(globalJsonPreview).length + Object.keys(botJsonPreview).length} fields)
+            </button>
+            {desktopMode && asfInfo && (asfInfo.globalConfigExists || asfInfo.botConfigs.length > 0) && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onRefreshFolder(account.asfFolder || undefined, true)}
+              >
+                Reload from existing files
+              </button>
+            )}
+          </div>
           <button
             type="button"
             className="btn btn-primary"
             onClick={onGenerateAndSaveJson}
           >
             <FileCheck2 size={15} />
-            Generate & save JSON files
+            {asfInfo && (asfInfo.globalConfigExists || asfInfo.botConfigs.length > 0)
+              ? 'Save edits to JSON'
+              : 'Create JSON files'}
           </button>
         </div>
       </section>

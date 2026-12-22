@@ -166,6 +166,7 @@ fn detect_asf(
                     if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
                         if !stem.eq_ignore_ascii_case("ASF")
                             && !stem.eq_ignore_ascii_case("example")
+                            && !stem.eq_ignore_ascii_case("minimal")
                         {
                             bot_configs.push(stem.to_string());
                         }
@@ -368,6 +369,10 @@ fn write_asf_config_file(
         .map_err(|e| format!("The settings file has a formatting error: {e}"))?;
 
     let dest = config_dir.join(cleaned);
+    if dest.exists() {
+        let backup = config_dir.join(format!("{cleaned}.bak"));
+        let _ = fs::copy(&dest, &backup);
+    }
     fs::write(&dest, json_content)
         .map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
     Ok(dest.to_string_lossy().to_string())
@@ -601,6 +606,13 @@ pub fn run() {
     let tray_hint_shown = Arc::new(AtomicBool::new(false));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())

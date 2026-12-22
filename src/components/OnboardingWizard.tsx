@@ -25,7 +25,7 @@ interface OnboardingWizardProps {
   bot: AsfBotSnapshot | null;
   connected: boolean;
   onChange: (next: AppSettings) => void;
-  onRefreshFolder: () => void;
+  onRefreshFolder: (overrideFolder?: string, forceImport?: boolean) => void;
   onDownloadAsf: () => Promise<void>;
   onStartAsf: () => Promise<void>;
   onSendAuthInput: (type: number, value: string) => Promise<void>;
@@ -129,8 +129,7 @@ export function OnboardingWizard({
     const folder = await pickFolder();
     if (!folder) return;
     onChange({ ...settings, account: { ...account, asfFolder: folder } });
-    onNotify('Folder selected.', 'success');
-    setTimeout(onRefreshFolder, 150);
+    onRefreshFolder(folder, true);
   };
 
   const handleConnect = async () => {
@@ -265,14 +264,31 @@ export function OnboardingWizard({
             </div>
 
             {asfInfo?.installed ? (
-              <div className="onboarding-ready-box">
-                <CheckCircle2 size={22} style={{ color: 'var(--ok)', flexShrink: 0 }} />
-                <div>
-                  <div style={{ fontWeight: 600 }}>Ready to go</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                    ArchiSteamFarm is already installed on your PC.
+              <div className="onboarding-ready-box" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <CheckCircle2 size={22} style={{ color: 'var(--ok)', flexShrink: 0 }} />
+                  <div>
+                    <div style={{ fontWeight: 600 }}>
+                      {asfInfo.botConfigs.length > 0
+                        ? `Found your existing setup (${asfInfo.botConfigs[0]})`
+                        : 'Ready to go'}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                      {asfInfo.botConfigs.length > 0
+                        ? 'Time Turner loaded your existing files directly without changing them.'
+                        : 'ArchiSteamFarm is already installed on your PC.'}
+                    </div>
                   </div>
                 </div>
+                {asfInfo.botConfigs.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onComplete('now')}
+                  >
+                    Use existing setup & open
+                  </button>
+                )}
               </div>
             ) : (
               <div className="onboarding-actions-stack" style={{ maxWidth: '100%' }}>

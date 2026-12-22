@@ -2,6 +2,15 @@
 
 All notable releases of **Time Turner** are listed here and published with direct Windows `.exe` downloads on the [Releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## [1.0.3] — 2026-12-22
+
+Prevents duplicate app/tray instances and protects your existing ArchiSteamFarm settings files.
+
+- **Single instance only:** Opening Time Turner while it is already running (even minimized near your Windows clock) now brings the existing window to the front instead of creating a second copy or duplicate tray icon.
+- **Uses existing ArchiSteamFarm files first:** When Time Turner locates your ArchiSteamFarm folder, it analyzes `ASF.json` and your existing profile `.json` first and loads them directly — without overwriting anything on startup.
+- **Writes JSON only when you edit & save:** Starting the engine only creates initial files if none exist yet. Updating files happens only when you explicitly click **Save edits to JSON** (and automatically saves a `.bak` safety backup before replacing).
+- **Reload from folder button:** Easily re-read your existing ArchiSteamFarm files anytime on the **Account** tab.
+
 ## [1.0.2] — 2026-12-22
 
 Streamlines first-time setup with a calm, plain-English 4-step guide (existing users updating from `1.0.0` or `1.0.1` skip straight into the app).

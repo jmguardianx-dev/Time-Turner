@@ -18,6 +18,8 @@ import {
   PageId,
 } from './types';
 import {
+  applyImportedBotJson,
+  applyImportedGlobalJson,
   buildBotConfigObject,
   buildGlobalConfigObject,
   buildHoursCsv,
@@ -38,6 +40,7 @@ import {
   loadSettings,
   notifyUser,
   quitDesktopApp,
+  readAsfConfigFile,
   saveHours,
   saveSettings,
   saveTextWithDialog,
@@ -113,6 +116,52 @@ export function App() {
     }));
   }, []);
 
+  const loadExistingFromFolder = useCallback(
+    async (customFolder: string, baseSettings: AppSettings): Promise<{ info: AsfFolderInfo; settings: AppSettings; loadedExisting: boolean }> => {
+      const info = await detectAsf(customFolder);
+      setAsfInfo(info);
+      let next = baseSettings;
+      let loadedExisting = false;
+
+      if (info.globalConfigExists) {
+        try {
+          const rawGlobal = await readAsfConfigFile(customFolder, 'ASF.json');
+          if (rawGlobal) {
+            const parsed = JSON.parse(rawGlobal);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              next = applyImportedGlobalJson(next, parsed as Record<string, unknown>);
+              loadedExisting = true;
+            }
+          }
+        } catch {
+          // Leave existing file untouched if unreadable
+        }
+      }
+
+      if (info.botConfigs.length > 0) {
+        const preferred =
+          info.botConfigs.find(
+            (n) => n.toLowerCase() === (next.account.botName || '').toLowerCase()
+          ) || info.botConfigs[0];
+        try {
+          const rawBot = await readAsfConfigFile(customFolder, `${preferred}.json`);
+          if (rawBot) {
+            const parsed = JSON.parse(rawBot);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              next = applyImportedBotJson(next, parsed as Record<string, unknown>, preferred);
+              loadedExisting = true;
+            }
+          }
+        } catch {
+          // Leave existing file untouched if unreadable
+        }
+      }
+
+      return { info, settings: next, loadedExisting };
+    },
+    []
+  );
+
   // Load saved data once on startup
   useEffect(() => {
     (async () => {
@@ -120,11 +169,15 @@ export function App() {
       let nextSettings = s;
       if (isTauriEnv()) {
         try {
-          const info = await detectAsf(s.account.asfFolder);
-          setAsfInfo(info);
-          // Skip onboarding automatically if an existing configured ASF bot is already present
-          if (!s.onboardingCompleted && info.botConfigs.length > 0) {
-            nextSettings = { ...s, onboardingCompleted: true };
+          const result = await loadExistingFromFolder(s.account.asfFolder, s);
+          if (result.loadedExisting) {
+            // Only load existing files cleanly on first discovery / when user hasn't explicitly configured custom state yet
+            if (!s.onboardingCompleted || s.games.length === 0) {
+              nextSettings = result.settings;
+            }
+            if (!nextSettings.onboardingCompleted && result.info.botConfigs.length > 0) {
+              nextSettings = { ...nextSettings, onboardingCompleted: true };
+            }
           }
         } catch {
           // Ignore initial detect errors
@@ -134,7 +187,7 @@ export function App() {
       setHours(h);
       setHydrated(true);
     })();
-  }, []);
+  }, [loadExistingFromFolder]);
 
   // Apply theme attribute
   useEffect(() => {
@@ -156,15 +209,26 @@ export function App() {
     [previewMode]
   );
 
-  const refreshAsfFolder = useCallback(async () => {
+  const refreshAsfFolder = useCallback(async (overrideFolder?: string, forceImport = false) => {
     if (!isTauriEnv()) return;
     try {
-      const info = await detectAsf(settingsRef.current.account.asfFolder);
-      setAsfInfo(info);
+      const targetFolder = overrideFolder ?? settingsRef.current.account.asfFolder;
+      const result = await loadExistingFromFolder(targetFolder, settingsRef.current);
+      if (result.loadedExisting && (forceImport || overrideFolder !== undefined)) {
+        setSettings(result.settings);
+        const foundName = result.info.botConfigs[0];
+        pushToast(
+          foundName
+            ? `Loaded existing setup (${foundName}.json) without modifying your files.`
+            : 'Loaded existing ASF.json without modifying your files.',
+          'success'
+        );
+        logEvent('info', 'Detected and loaded existing ArchiSteamFarm settings.');
+      }
     } catch {
       // Ignore
     }
-  }, []);
+  }, [loadExistingFromFolder, pushToast, logEvent]);
 
   const refreshLogs = useCallback(async () => {
     if (previewMode) return;
@@ -685,10 +749,41 @@ export function App() {
 
   const handleStartAsf = async () => {
     try {
-      await handleGenerateAndSaveJson();
+      if (connected) {
+        pushToast('ArchiSteamFarm is already running and connected.', 'info');
+        return;
+      }
+
+      const info = await detectAsf(settings.account.asfFolder);
+      setAsfInfo(info);
+
+      // Respect existing data: only create JSON files if they do not exist yet
+      if (!info.globalConfigExists) {
+        const globalText = JSON.stringify(buildGlobalConfigObject(settings), null, 2);
+        await writeAsfConfigFile(settings.account.asfFolder, 'ASF.json', globalText);
+        logEvent('info', 'Created initial ASF.json (no existing file found).');
+      }
+
+      if (info.botConfigs.length === 0) {
+        const botFileName = `${settings.account.botName || 'MainAccount'}.json`;
+        const botText = JSON.stringify(buildBotConfigObject(settings), null, 2);
+        await writeAsfConfigFile(settings.account.asfFolder, botFileName, botText);
+        logEvent('info', `Created initial ${botFileName} (no existing profile found).`);
+      }
+
       const msg = await startAsf(settings.account.asfFolder);
-      pushToast(msg, 'success');
-      logEvent('success', msg);
+      pushToast(
+        info.botConfigs.length > 0
+          ? 'Started using your existing ArchiSteamFarm files (unchanged).'
+          : msg,
+        'success'
+      );
+      logEvent(
+        'success',
+        info.botConfigs.length > 0
+          ? `Started ArchiSteamFarm using existing ${info.botConfigs[0]}.json without modifying it.`
+          : msg
+      );
       await refreshAsfFolder();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not start ArchiSteamFarm.';

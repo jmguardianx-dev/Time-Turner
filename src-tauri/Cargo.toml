@@ -1,6 +1,6 @@
 [package]
 name = "time-turner"
-version = "1.0.2"
+version = "1.0.3"
 description = "Time Turner — A calm, modern Windows desktop companion for ArchiSteamFarm"
 authors = ["jmguardianx-dev"]
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"

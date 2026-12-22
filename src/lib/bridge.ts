@@ -142,6 +142,17 @@ export async function stopAsf(port: number, ipcPassword?: string): Promise<void>
   });
 }
 
+export async function readAsfConfigFile(
+  customPath: string | undefined,
+  fileName: string
+): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return invoke<string | null>('read_asf_config_file', {
+    customPath: customPath && customPath.trim() ? customPath.trim() : null,
+    fileName,
+  });
+}
+
 export async function writeAsfConfigFile(
   customPath: string | undefined,
   fileName: string,
