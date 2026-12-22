@@ -76,7 +76,7 @@ export function TechnicalView({
         <div>
           <h2 className="panel-title">Technical view</h2>
           <p className="panel-desc">
-            Inspect the exact JSON files Time Turner builds, read the raw ArchiSteamFarm log, or run commands directly.
+            The JSON files Time Turner writes, the ArchiSteamFarm log, and a place to type commands.
           </p>
         </div>
         <div className="segmented" role="tablist" aria-label="Technical view sections">
@@ -101,7 +101,7 @@ export function TechnicalView({
             <div>
               <h2 className="panel-title">Generated {activeFileName}</h2>
               <p className="panel-desc">
-                Built automatically from your Simple view settings, schedules, games, and rules.
+                Made from your games, rules and account settings.
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -123,9 +123,9 @@ export function TechnicalView({
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">Raw ArchiSteamFarm activity log</h2>
+              <h2 className="panel-title">ArchiSteamFarm log</h2>
               <p className="panel-desc">
-                Live lines straight from the background engine.
+                The newest lines, as ArchiSteamFarm writes them.
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -174,7 +174,7 @@ export function TechnicalView({
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">Manual command bar</h2>
+              <h2 className="panel-title">Commands</h2>
               <p className="panel-desc">
                 Send standard ArchiSteamFarm commands (for example: <code>status</code>, <code>pause</code>, <code>resume</code>, or <code>play {settings.account.botName || 'MainAccount'} 413150,367520</code>).
               </p>

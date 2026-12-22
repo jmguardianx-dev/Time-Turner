@@ -94,7 +94,7 @@ export function SignInPanel({ signIn, onSendAuthInput, onUseCodeInstead, onNotif
           screen moves on by itself.
         </p>
         <button type="button" className="btn btn-sm" onClick={onUseCodeInstead}>
-          Nothing arrived — enter a code instead
+          Nothing arrived? Enter a code
         </button>
       </div>
     );

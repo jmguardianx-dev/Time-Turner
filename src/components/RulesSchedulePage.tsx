@@ -51,7 +51,7 @@ export function RulesSchedulePage({
           <div>
             <h2 className="panel-title">Mode & hour-limit behavior</h2>
             <p className="panel-desc">
-              Choose what Time Turner runs and what happens when one of your games reaches its hour target.
+              What runs, and what happens when a game reaches its hour limit.
             </p>
           </div>
           <div className="segmented" role="group" aria-label="Running mode">
@@ -86,8 +86,8 @@ export function RulesSchedulePage({
               onChange={(runCardsAndGamesTogether) =>
                 onChange({ ...settings, runCardsAndGamesTogether })
               }
-              label="Run trading card games and chosen playtime games at the exact same time"
-              description="Combines both lists into one Steam session (up to 32 games total). Note: Steam sometimes drops trading cards a bit slower when many games run together — turn this off if you prefer cards first, then playtime."
+              label="Run card games and chosen games at the same time"
+              description="Up to 32 games in total. Cards can drop more slowly when many games run together. Turn this off to collect cards first and run your games afterwards."
             />
           </div>
         )}
@@ -108,7 +108,7 @@ export function RulesSchedulePage({
           checked={schedule.enabled}
           onChange={(enabled) => onChange({ ...settings, schedule: { ...schedule, enabled } })}
           label="Only run during specific days and hours"
-          description="Outside these hours, Time Turner pauses your games automatically and resumes when your next window opens."
+          description="Your games pause outside these hours and start again when the next window opens."
         />
 
         {schedule.enabled && (
@@ -231,7 +231,7 @@ export function RulesSchedulePage({
               checked={settings.stopAllOnAnyLimit}
               onChange={(stopAllOnAnyLimit) => onChange({ ...settings, stopAllOnAnyLimit })}
               label="Stop all games if any game hits its limit"
-              description="Off by default — only the game that hits its limit stops while the rest continue."
+              description="When this is off, only the game that reached its limit stops."
             />
           </div>
         </div>
@@ -242,7 +242,7 @@ export function RulesSchedulePage({
           <div>
             <h2 className="panel-title">Trading & gifts</h2>
             <p className="panel-desc">
-              Control how Steam gift offers, donations, and trading card swaps are handled.
+              What to do with gifts, trades and invites.
             </p>
           </div>
         </div>
@@ -250,7 +250,7 @@ export function RulesSchedulePage({
           checked={trading.acceptGifts}
           onChange={(acceptGifts) => onChange({ ...settings, trading: { ...trading, acceptGifts } })}
           label="Automatically accept Steam gifts"
-          description="Adds incoming game gifts to your library without waiting for manual confirmation."
+          description="Adds gifted games to your library without asking you first."
         />
         <RuleToggle
           checked={trading.acceptDonations}
@@ -258,7 +258,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, trading: { ...trading, acceptDonations } })
           }
           label="Accept free trade donations"
-          description="Accepts one-sided trade offers where someone gives you items and asks for nothing in return."
+          description="Accepts trades where someone gives you items and asks for nothing back."
         />
         <RuleToggle
           checked={trading.steamTradeMatcher}
@@ -266,7 +266,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, trading: { ...trading, steamTradeMatcher } })
           }
           label="Match duplicate trading cards (fair 1-for-1)"
-          description="Allows swaps for duplicate cards from the same set so completing badges is easier."
+          description="Swaps your duplicate cards for ones you are missing from the same set."
         />
         <RuleToggle
           checked={trading.dontAcceptBotTrades}
@@ -274,7 +274,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, trading: { ...trading, dontAcceptBotTrades } })
           }
           label="Ignore automatic trades from other bots"
-          description="Recommended if you prefer not to trade with automated bot accounts."
+          description="Turn this on if you don't want to trade with bot accounts."
         />
         <RuleToggle
           checked={trading.rejectInvalidTrades}
@@ -282,7 +282,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, trading: { ...trading, rejectInvalidTrades } })
           }
           label="Automatically decline invalid trade offers"
-          description="Declines lopsided or unsupported offers right away to keep your trade list tidy."
+          description="Declines unfair or unsupported offers straight away."
         />
         <RuleToggle
           checked={trading.rejectInvalidFriendInvites}
@@ -290,7 +290,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, trading: { ...trading, rejectInvalidFriendInvites } })
           }
           label="Automatically decline unknown friend requests"
-          description="Keeps spam invites out while keeping your existing friends list untouched."
+          description="Your current friends stay as they are."
         />
         <RuleToggle
           checked={trading.rejectInvalidGroupInvites}
@@ -298,7 +298,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, trading: { ...trading, rejectInvalidGroupInvites } })
           }
           label="Automatically decline Steam group invites"
-          description="Ignores unsolicited group invites automatically."
+          description="You won't see group invites at all."
         />
       </section>
 
@@ -307,7 +307,7 @@ export function RulesSchedulePage({
           <div>
             <h2 className="panel-title">Safety rules (optional)</h2>
             <p className="panel-desc">
-              Helpful safeguards you can turn on or off anytime.
+              All of these are your choice.
             </p>
           </div>
         </div>
@@ -317,7 +317,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, safety: { ...safety, skipRefundableGames } })
           }
           label="Skip newly bought games you might refund"
-          description="Avoids running games with under 2 hours played so you stay eligible for Steam refunds."
+          description="Leaves out games with under 2 hours played, so you can still ask Steam for a refund."
         />
         <RuleToggle
           checked={safety.skipUnplayedGames}
@@ -325,7 +325,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, safety: { ...safety, skipUnplayedGames } })
           }
           label="Skip games you have never launched"
-          description="Leaves brand-new untouched games alone until you play them once yourself."
+          description="Leaves them out until you have played them once yourself."
         />
         <RuleToggle
           checked={safety.offlineFarming}
@@ -333,7 +333,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, safety: { ...safety, offlineFarming } })
           }
           label="Appear offline while running"
-          description="Hides the green 'In-Game' status from your Steam friends while games run."
+          description="Friends won't see you as in-game."
         />
         <RuleToggle
           checked={safety.autoUnpackBoosterPacks}
@@ -341,7 +341,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, safety: { ...safety, autoUnpackBoosterPacks } })
           }
           label="Automatically unpack booster packs"
-          description="Opens card booster packs as soon as they appear in your inventory."
+          description="Opens booster packs as soon as they reach your inventory."
         />
         <RuleToggle
           checked={safety.farmingPausedByDefault}
@@ -366,7 +366,7 @@ export function RulesSchedulePage({
           <div>
             <h2 className="panel-title">When something goes wrong & pop-up alerts</h2>
             <p className="panel-desc">
-              Decide how Time Turner recovers from problems and notifies you near your Windows clock.
+              What Time Turner does about problems, and when it tells you.
             </p>
           </div>
         </div>
@@ -384,7 +384,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, errors: { ...errors, notifyOnLimitHit } })
           }
           label="Pop-up notification when a game hits its hour limit"
-          description="Shows a quick Windows toast when a target is reached and that game stops."
+          description="Tells you which game stopped."
         />
         <RuleToggle
           checked={errors.notifyOnSteamGuard}
@@ -392,7 +392,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, errors: { ...errors, notifyOnSteamGuard } })
           }
           label="Pop-up notification when Steam Guard is needed"
-          description="Lets you know immediately when your phone approval or code is required."
+          description="Tells you when Steam wants a code or an approval on your phone."
         />
         <RuleToggle
           checked={errors.notifyOnScheduleChange}
@@ -400,7 +400,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, errors: { ...errors, notifyOnScheduleChange } })
           }
           label="Pop-up notification when schedule pauses or resumes"
-          description="Confirms when quiet hours start or end."
+          description="Tells you when your allowed hours start or end."
         />
         <RuleToggle
           checked={errors.notifyOnError}
@@ -408,7 +408,7 @@ export function RulesSchedulePage({
             onChange({ ...settings, errors: { ...errors, notifyOnError } })
           }
           label="Pop-up notification on errors"
-          description="Alerts you if ArchiSteamFarm cannot connect or loses your Steam session."
+          description="Tells you when ArchiSteamFarm can't connect or gets disconnected."
         />
       </section>
 
@@ -417,7 +417,7 @@ export function RulesSchedulePage({
           <div>
             <h2 className="panel-title">Action limits (gentle pacing)</h2>
             <p className="panel-desc">
-              Spaces out Steam requests so your account is less likely to hit temporary cooldowns.
+              Longer gaps between requests make it less likely that Steam blocks you for a while.
             </p>
           </div>
         </div>

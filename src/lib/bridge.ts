@@ -94,7 +94,7 @@ function mergeWithDefaults(partial: Partial<AppSettings>): AppSettings {
     // Lock pure Dark Obsidian Cinema Glass across the whole app
     theme: 'dark',
     // Earlier versions marked the guide as finished even when sign-in never worked, and their settings
-    // survive a reinstall — so show the guide once more for any file saved before this version.
+    // survive a reinstall, so show the guide once more for any file saved before this version.
     onboardingCompleted:
       partial.guideVersion === GUIDE_VERSION && partial.onboardingCompleted === true,
     guideVersion: GUIDE_VERSION,

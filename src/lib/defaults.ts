@@ -404,7 +404,7 @@ export function evaluateSchedule(
   now = new Date()
 ): { allowed: boolean; reason: string } {
   if (!schedule.enabled) {
-    return { allowed: true, reason: 'Schedule is off — runs anytime you start it.' };
+    return { allowed: true, reason: 'Schedule is off, so games run whenever you start them.' };
   }
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const currentDay = now.getDay();
@@ -598,8 +598,8 @@ export function buildSamplePreviewData(): {
       },
     },
     events: [
-      makeEvent('success', 'Running 3 chosen games simultaneously (Stardew Valley, Hollow Knight, Hades).'),
-      makeEvent('warn', 'Portal 2 reached its 4-hour target and was stopped automatically. Other games kept running.'),
+      makeEvent('success', 'Running 3 chosen games (Stardew Valley, Hollow Knight, Hades).'),
+      makeEvent('warn', 'Portal 2 reached its 4-hour limit and stopped. Other games keep running.'),
       makeEvent('info', 'Connected to Steam account via saved login.'),
     ],
   };
@@ -632,7 +632,7 @@ export function buildSamplePreviewData(): {
     '2026-12-22 10:00:04|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|OnLoggedOn() Successfully logged on!',
     '2026-12-22 10:00:06|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|Idle() Now idling: 413150, 367520, 1145360',
     '2026-12-22 10:00:08|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|StartFarming() Now farming: Terraria (105600)',
-    '2026-12-22 11:18:22|ArchiSteamFarm-7.0.0.12|WARN|TimeTurner|Portal 2 (620) hit its 4h target limit — removed from active list.',
+    '2026-12-22 11:18:22|ArchiSteamFarm-7.0.0.12|WARN|TimeTurner|Portal 2 (620) hit its 4h target limit, removed from active list.',
   ];
 
   return { games, hours, bot, logs };

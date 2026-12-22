@@ -111,6 +111,8 @@ export function App() {
   const [waitingForPhone, setWaitingForPhone] = useState(false);
   const [pausedByUser, setPausedByUser] = useState(false);
   const [runningIds, setRunningIds] = useState<number[]>([]);
+  const [starting, setStartingState] = useState(false);
+  const [scanningCards, setScanningCards] = useState(false);
   const [cardQueue, setCardQueue] = useState<AsfCardGame[]>([]);
   const [lookingUpNames, setLookingUpNames] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
@@ -139,6 +141,7 @@ export function App() {
   const engineWantedRef = useRef(false);
   const engineBusyRef = useRef(false);
   const playbackBusyRef = useRef(false);
+  const startingRef = useRef(false);
   const authBusyRef = useRef(false);
   const missedPollsRef = useRef(0);
   const autoRestartsRef = useRef<number[]>([]);
@@ -164,6 +167,11 @@ export function App() {
   const setPaused = useCallback((value: boolean) => {
     pausedRef.current = value;
     setPausedByUser(value);
+  }, []);
+  /** True from pressing Start until games really run, or until it is clear that they will not. */
+  const setStarting = useCallback((value: boolean) => {
+    startingRef.current = value;
+    setStartingState(value);
   }, []);
   const setPlaying = useCallback((ids: number[]) => {
     if (ids.join() === runningIdsRef.current.join()) return;
@@ -422,12 +430,14 @@ export function App() {
 
     if (!connectedRef.current || !snap || !snap.IsConnectedAndLoggedOn || snap.RequiredInput !== 0) {
       playbackRef.current = { ...IDLE_PLAYBACK, cardQueue: playbackRef.current.cardQueue };
+      setScanningCards(false);
       setPlaying([]);
       return;
     }
     if (snap.IsPlayingPossible === false) {
       // The user is playing on another device. Start over once the account is free again.
       playbackRef.current = { ...IDLE_PLAYBACK, cardQueue: playbackRef.current.cardQueue };
+      setScanningCards(false);
       setPlaying([]);
       return;
     }
@@ -524,6 +534,7 @@ export function App() {
       setPlaying([]);
     } finally {
       playbackBusyRef.current = false;
+      setScanningCards(playbackRef.current.phase === 'scanning');
     }
   }, [api, sendPlay, stopAllGames, setPlaying, logEvent]);
 
@@ -613,6 +624,8 @@ export function App() {
   const handleStopEngine = async () => {
     if (engineBusyRef.current) return;
     engineBusyRef.current = true;
+    setStarting(false);
+    setScanningCards(false);
     try {
       await stopEngine();
       setEngineError('');
@@ -649,7 +662,7 @@ export function App() {
       const reason = explainLogs(tail.slice(-25)) || 'ArchiSteamFarm stopped unexpectedly. Technical view shows its log.';
       setEngineError(reason);
       logEvent('error', reason);
-      if (s.errors.notifyOnError) notifyUser('Time Turner — ArchiSteamFarm stopped', reason);
+      if (s.errors.notifyOnError) notifyUser('Time Turner: ArchiSteamFarm stopped', reason);
     } catch (err) {
       engineWantedRef.current = false;
       setEngineError(errText(err, 'ArchiSteamFarm could not be restarted.'));
@@ -847,7 +860,7 @@ export function App() {
       if (snap.RequiredInput !== 0 && snap.RequiredInput !== 8) {
         logEvent('warn', 'Steam asked to confirm the sign-in.');
         if (s.errors.notifyOnSteamGuard) {
-          notifyUser('Time Turner — Steam needs you', 'Open Time Turner or your Steam phone app to finish signing in.');
+          notifyUser('Time Turner: Steam needs you', 'Open Time Turner or your Steam phone app to finish signing in.');
         }
       }
     }
@@ -940,7 +953,7 @@ export function App() {
       logEvent('warn', msg);
       pushToast(msg, 'warn');
       persistHours();
-      if (s.errors.notifyOnLimitHit && !previewRef.current) notifyUser('Time Turner — Hour limit reached', msg);
+      if (s.errors.notifyOnLimitHit && !previewRef.current) notifyUser('Time Turner: Hour limit reached', msg);
     }, 1000);
 
     return () => clearInterval(tick);
@@ -960,7 +973,7 @@ export function App() {
       setBot(sample.bot);
       setLogs(sample.logs);
       setPaused(false);
-      pushToast('Sample preview active — your real saved data is untouched.', 'info');
+      pushToast('Showing sample hours. Your own data is left alone.', 'info');
     } else {
       if (backupBeforePreview.current) {
         setSettings(backupBeforePreview.current.settings);
@@ -977,6 +990,9 @@ export function App() {
   };
 
   const handleStartOrResume = async () => {
+    // One press is enough: pressing again would throw away the card check and begin it from zero
+    if (startingRef.current) return;
+    const wasPaused = pausedRef.current;
     setPaused(false);
     if (previewMode) {
       pushToast('Resumed all sample games.', 'success');
@@ -986,20 +1002,31 @@ export function App() {
       setShowWizard(true);
       return;
     }
+    setStarting(true);
     if (!connectedRef.current || (botRef.current && !botRef.current.KeepRunning)) {
       if (await handleStartAsf()) {
         pushToast('Connecting to Steam. Your games start as soon as you are signed in.', 'info');
+      } else {
+        setStarting(false);
       }
       return;
     }
+    // A card check that is already going on leads to the same result, so let it finish
+    if (!wasPaused && playbackRef.current.phase === 'scanning') return;
+    // Instructions sent by a status check may still be on their way
+    for (let i = 0; i < 100 && playbackBusyRef.current; i++) await sleep(200);
+    if (!startingRef.current) return; // paused or disconnected in the meantime
     // Send the instructions again even if nothing changed, in case Steam lost them
     playbackRef.current = { ...IDLE_PLAYBACK };
     await syncPlayback();
-    logEvent('success', 'Started your games.');
-    pushToast('Running your active games.', 'success');
+    if (startingRef.current && playbackRef.current.phase === 'games' && runningIdsRef.current.length === 0) {
+      setStarting(false);
+      pushToast('Nothing to start. Add a game or switch one on first.', 'warn');
+    }
   };
 
   const handlePauseAll = async () => {
+    setStarting(false);
     setPaused(true);
     if (!previewMode) await syncPlayback();
     persistHours();
@@ -1149,7 +1176,7 @@ export function App() {
 
   const handleSaveJson = async () => {
     if (!isTauriEnv()) {
-      pushToast('Generated JSON updated — switch to Technical view to inspect or export files.', 'success');
+      pushToast('JSON updated. You can see it in Technical view.', 'success');
       return;
     }
     try {
@@ -1207,6 +1234,32 @@ export function App() {
     settings.account.steamLogin ||
     bot?.s_SteamID ||
     'your account';
+
+  // Pressing Start is finished once games really run, or once something else has to happen first
+  const startBlocked =
+    needsAuth ||
+    !gate.allowed ||
+    (signIn.phase === 'failed' && !engineBusyRef.current) ||
+    (signIn.phase === 'connected' && bot?.IsPlayingPossible === false);
+  const gamesRunning = runningIds.length > 0;
+  useEffect(() => {
+    if (!starting) return;
+    if (gamesRunning) {
+      setStarting(false);
+      logEvent('success', 'Started your games.');
+      pushToast('Your games are running.', 'success');
+      return;
+    }
+    if (startBlocked) {
+      setStarting(false);
+      return;
+    }
+    const giveUp = setTimeout(() => {
+      setStarting(false);
+      pushToast('Nothing is running yet. Technical view shows what ArchiSteamFarm is doing.', 'warn');
+    }, 4 * MINUTE);
+    return () => clearTimeout(giveUp);
+  }, [starting, gamesRunning, startBlocked, setStarting, logEvent, pushToast]);
 
   // While games run together the farmer itself is paused, so show the queue found beforehand
   const shownBot: AsfBotSnapshot | null =
@@ -1331,7 +1384,7 @@ export function App() {
           <button
             type="button"
             className="status-chip"
-            title={signIn.phase === 'connected' ? `${chipText} — open Account` : 'Open Account'}
+            title={signIn.phase === 'connected' ? `${chipText}. Open Account` : 'Open Account'}
             onClick={() => {
               setSettings((p) => ({ ...p, viewMode: 'simple' }));
               setPage('account');
@@ -1399,6 +1452,8 @@ export function App() {
             gate={gate}
             runningIds={runningIds}
             pausedByUser={pausedByUser}
+            starting={!pausedByUser && (starting || (scanningCards && runningIds.length === 0))}
+            scanningCards={scanningCards}
             previewMode={previewMode}
             selectedAppId={selectedAppId}
             onSelectGame={setSelectedAppId}

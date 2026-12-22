@@ -1,4 +1,4 @@
-/* Time Turner — Cinema Timeline × Atmospheric Glass Design System */
+/* Time Turner: Cinema Glass */
 
 :root, [data-theme="dark"] {
   --font-serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, "Times New Roman", serif;
@@ -981,6 +981,12 @@ a:focus-visible {
   cursor: not-allowed;
 }
 
+/* Working, not unavailable: keep the loading sign easy to see */
+.btn[aria-busy='true']:disabled {
+  opacity: 0.85;
+  cursor: progress;
+}
+
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -1550,7 +1556,7 @@ a:focus-visible {
 .spin { animation: ttSpin 750ms linear infinite; }
 @keyframes ttSpin { to { transform: rotate(360deg); } }
 
-/* First-Time Onboarding Wizard — Pure Cinema Glass */
+/* First-Time Onboarding Wizard */
 .onboarding-screen {
   position: fixed;
   inset: 0;
@@ -1782,7 +1788,7 @@ a:focus-visible {
   background: var(--bg-elevated);
 }
 
-/* Startup Logo Splash Screen — Cinema Glass */
+/* Startup Logo Splash Screen */
 .splash-screen {
   position: fixed;
   inset: 0;

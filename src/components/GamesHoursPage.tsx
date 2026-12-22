@@ -193,7 +193,7 @@ export function GamesHoursPage({
           <div>
             <h2 className="panel-title">Hour limits & logged time</h2>
             <p className="panel-desc">
-              Every game tracks this session, today, and all-time hours. Set an optional hour limit and Time Turner stops that game automatically when it reaches the target.
+              Hours for this session, today and all time. A game with an hour limit stops when it gets there.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
@@ -203,7 +203,7 @@ export function GamesHoursPage({
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={onExportCsv}>
               <Download size={13} />
-              Save to Spreadsheet
+              Save to spreadsheet
             </button>
           </div>
         </div>
@@ -212,7 +212,7 @@ export function GamesHoursPage({
           <div className="empty-state">
             <h3>Nothing logged yet</h3>
             <p>
-              Use the search bar above to add one or more Steam games. Cover art, timers, and hour targets will appear here automatically.
+              Search for a game above to add it.
             </p>
           </div>
         ) : (
