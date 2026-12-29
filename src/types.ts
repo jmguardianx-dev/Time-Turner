@@ -1,5 +1,6 @@
 export type ThemeMode = 'dark' | 'light';
-export type ViewMode = 'simple' | 'technical';
+/** What happens once every game has reached its hour limit */
+export type FinishAction = 'none' | 'quit' | 'sleep' | 'shutdown';
 export type PageId = 'now' | 'games' | 'rules' | 'account' | 'about';
 
 export type GameStatus =
@@ -139,7 +140,8 @@ export interface ConfigSync {
 
 export interface AppSettings {
   theme: ThemeMode;
-  viewMode: ViewMode;
+  /** Stop Windows from going to sleep while games run */
+  keepAwake: boolean;
   onboardingCompleted: boolean;
   /** Version of the setup guide this file was saved with; older files see the guide once more. */
   guideVersion: number;

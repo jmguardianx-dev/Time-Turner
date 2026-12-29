@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot-now-playing.png" alt="The Now playing page with sample games" width="100%" />
+  <img src="docs/assets/screenshot-now-playing.png" alt="The Now playing page with three games running" width="100%" />
 </p>
 
 [ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) (ASF) runs Steam games in the background to collect trading cards and playtime. Time Turner uses it for playtime only. It normally lives in a black text window and wants its settings written by hand in JSON. I wanted something I could click, so Time Turner starts ASF in the background, writes the settings files and shows what is running. It is built for one Steam account.
@@ -34,10 +34,12 @@
 - Stops a game when it reaches the hour limit you set. The others carry on, unless you tell it to stop everything.
 - Runs only the games you chose. ASF normally also runs every game that still has trading cards to drop. Time Turner switches that off in its settings, and there is no option to turn it back on.
 - Sticks to the days and hours you allow, with a daily cap if you set one.
+- Keeps the PC awake while games run, if you want. The screen can still turn off.
+- Closes itself, puts the PC to sleep or shuts it down once every game has reached its limit. You get 60 seconds to cancel.
 - Signs in with a QR code, phone approval, a Steam Guard code, or your login name and password.
 - Reads the ASF settings files you already have, and keeps a backup before changing one.
 
-The Technical switch in the top bar shows the JSON files, the raw ASF log and a box for typing ASF commands.
+"Open raw log" on the Now playing page shows what ASF is writing, your account's JSON file and a box for typing ASF commands. "Check for updates" is on the About page.
 
 <p align="center">
   <img src="docs/assets/screenshot-games-hours.png" alt="The Games & hours page with current and target hours" width="100%" />
@@ -49,8 +51,6 @@ The Technical switch in the top bar shows the JSON files, the raw ASF log and a 
 2. Open Time Turner. The guide downloads ASF, or you can point it at the folder where you already have it.
 3. Sign in to Steam. Your account name and picture appear in the top bar once it works.
 4. Open Games & hours, search for a game and set a target or limit if you want one.
-
-To look around first, click "Preview sample data" on the home screen. It shows made-up hours and leaves your own data alone.
 
 Closing the window doesn't stop anything: Time Turner stays next to the Windows clock until you quit it from there. It doesn't start with Windows.
 
@@ -66,7 +66,7 @@ Everything is on your PC:
 - Hours and activity: `%APPDATA%\TimeTurner\hours.json`
 - ASF settings, including your Steam password if you save it: the `config` folder inside your ASF folder
 
-Game names and cover art come from the Steam store. Sign-in goes from ASF to Steam.
+Game names and cover art come from the Steam store. Sign-in goes from ASF to Steam. Checking for updates asks GitHub, only when you press the button.
 
 ## Credits
 

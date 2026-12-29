@@ -18,8 +18,6 @@ import { AppSettings, AsfBotSnapshot, AsfFolderInfo } from '../types';
 import {
   applyImportedBotJson,
   applyImportedGlobalJson,
-  buildBotConfigObject,
-  buildGlobalConfigObject,
 } from '../lib/defaults';
 import {
   errText,
@@ -55,7 +53,7 @@ interface AccountSetupPageProps {
   onSendAuthInput: (type: number, value: string) => Promise<boolean>;
   onUseCodeInstead: () => Promise<void>;
   onNotify: (msg: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
-  onSwitchToTechnical: () => void;
+  onOpenAccountFile: () => void;
   onOpenWizard: () => void;
 }
 
@@ -79,7 +77,7 @@ export function AccountSetupPage({
   onSendAuthInput,
   onUseCodeInstead,
   onNotify,
-  onSwitchToTechnical,
+  onOpenAccountFile,
   onOpenWizard,
 }: AccountSetupPageProps) {
   const [downloading, setDownloading] = useState(false);
@@ -138,8 +136,6 @@ export function AccountSetupPage({
     }
   };
 
-  const globalJsonPreview = buildGlobalConfigObject(settings);
-  const botJsonPreview = buildBotConfigObject(settings);
   const desktopMode = isTauriEnv();
 
   const attempting = !['stopped', 'failed', 'connected'].includes(signIn.phase);
@@ -625,9 +621,9 @@ export function AccountSetupPage({
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onSwitchToTechnical}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenAccountFile}>
               <Code2 size={14} />
-              Inspect JSON ({Object.keys(globalJsonPreview).length + Object.keys(botJsonPreview).length} fields)
+              View {account.botName || 'MainAccount'}.json
             </button>
             {jsonTab === 'generate' && desktopMode && asfInfo && (asfInfo.globalConfigExists || asfInfo.botConfigs.length > 0) && (
               <button

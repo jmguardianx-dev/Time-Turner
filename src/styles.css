@@ -296,18 +296,7 @@ a:focus-visible {
 .status-dot.warn { background: var(--warn); }
 .status-dot.danger { background: var(--danger); }
 
-.preview-pill {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
-  border: 1px solid var(--accent-border);
-  white-space: nowrap;
-}
-
-/* Segmented Switch (Frosted Simple | Technical) */
+/* Segmented switch */
 .segmented {
   display: inline-flex;
   padding: 3px;
@@ -1239,7 +1228,7 @@ a:focus-visible {
   min-width: 68px;
 }
 
-/* Technical Code / Logs */
+/* Code and logs */
 .code-box {
   background: var(--bg-code);
   border: 1px solid var(--border);
@@ -1946,3 +1935,74 @@ a:focus-visible {
 }
 
 .hour-sum.warn { color: var(--warn); }
+
+/* Power bar: keep awake, and what to do when every game is done */
+.power-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 32px;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+}
+
+.power-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.power-item > svg { color: var(--accent); flex-shrink: 0; }
+.power-label { font-size: 13px; font-weight: 600; }
+.power-hint { font-size: 12px; color: var(--text-secondary); }
+.power-item .select { width: auto; min-width: 190px; }
+.power-hint.warn { color: var(--warn); }
+
+/* Windows opened over the page: raw log, countdown */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(6, 7, 10, 0.72);
+}
+
+.overlay-box {
+  width: min(960px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+.overlay-box .code-box {
+  height: min(460px, 52vh);
+  max-height: none;
+  overflow: auto;
+}
+
+.countdown-box { width: min(440px, 100%); text-align: center; align-items: center; }
+.countdown-number {
+  font-family: var(--font-serif);
+  font-size: 60px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}

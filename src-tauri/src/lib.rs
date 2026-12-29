@@ -950,6 +950,106 @@ fn show_notification(app: AppHandle, title: String, body: String) -> Result<(), 
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+mod power {
+    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+    const ES_CONTINUOUS: u32 = 0x8000_0000;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+    #[link(name = "powrprof")]
+    extern "system" {
+        fn SetSuspendState(hibernate: u8, force: u8, wakeup_events_disabled: u8) -> u8;
+    }
+
+    /// Windows ties this to the calling thread, so it must always be the same, long-lived one.
+    pub fn keep_awake(on: bool) {
+        let flags = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+        unsafe {
+            SetThreadExecutionState(flags);
+        }
+    }
+
+    pub fn sleep() -> bool {
+        unsafe { SetSuspendState(0, 0, 0) != 0 }
+    }
+}
+
+#[tauri::command]
+fn set_keep_awake(app: AppHandle, on: bool) -> Result<(), String> {
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "windows")]
+        power::keep_awake(on);
+        #[cfg(not(target_os = "windows"))]
+        let _ = on;
+    })
+    .map_err(|e| format!("Could not change the sleep setting: {e}"))
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+async fn sleep_pc() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        // Returns only after the PC wakes up again
+        let slept = tokio::task::spawn_blocking(power::sleep)
+            .await
+            .unwrap_or(false);
+        if slept {
+            return Ok(());
+        }
+    }
+    Err("Windows could not put this PC to sleep.".to_string())
+}
+
+/// Closes ArchiSteamFarm first, then asks Windows to shut down. Without the force option, programs with
+/// unsaved work can still hold the shutdown up.
+#[tauri::command]
+async fn shut_down_pc(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let exe = Path::new(&root).join("System32").join("shutdown.exe");
+        if !exe.exists() {
+            return Err("Windows could not shut this PC down.".to_string());
+        }
+        let _ = app.emit("app-quitting", ());
+        if let Some(runtime) = app.try_state::<AppRuntime>() {
+            if is_child_alive(&runtime.child, &runtime.child_stdin) {
+                let (port, password) = runtime
+                    .last_ipc
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or((1242, None));
+                shutdown_engine(&runtime, port, password).await;
+            }
+        }
+        let accepted = Command::new(exe)
+            .args(["/s", "/t", "0"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if accepted {
+            shutdown_and_exit(app).await;
+            return Ok(());
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+    Err("Windows did not accept the shutdown.".to_string())
+}
+
 #[tauri::command]
 async fn quit_app(app: AppHandle) {
     shutdown_and_exit(app).await;
@@ -1018,7 +1118,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http = reqwest::Client::builder()
-        .user_agent("TimeTurner/2.1 (https://github.com/jmguardianx-dev/Time-Turner)")
+        .user_agent("TimeTurner/2.3 (https://github.com/jmguardianx-dev/Time-Turner)")
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
@@ -1097,6 +1197,10 @@ pub fn run() {
             search_steam_games,
             lookup_steam_games,
             show_notification,
+            set_keep_awake,
+            show_main_window,
+            sleep_pc,
+            shut_down_pc,
             quit_app,
         ])
         .run(tauri::generate_context!())

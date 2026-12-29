@@ -14,6 +14,7 @@ import {
 import {
   AppSettings,
   AsfBotSnapshot,
+  FinishAction,
   HoursStore,
   ManagedGame,
   PageId,
@@ -27,6 +28,7 @@ import { getHourProgress } from '../lib/hourPlan';
 import { RunGate } from '../lib/playback';
 import { SignInState } from '../lib/signin';
 import { GameArtwork } from './GameArtwork';
+import { PowerBar } from './PowerBar';
 
 interface NowPlayingPageProps {
   settings: AppSettings;
@@ -40,7 +42,7 @@ interface NowPlayingPageProps {
   pausedByUser: boolean;
   /** Start was pressed or happens by itself, and no game runs yet */
   starting: boolean;
-  previewMode: boolean;
+  finishAction: FinishAction;
   selectedAppId: number | null;
   onSelectGame: (appId: number) => void;
   onStartOrResume: () => void;
@@ -50,8 +52,9 @@ interface NowPlayingPageProps {
   onRemoveGame: (appId: number) => void;
   onResetGameLimit: (appId: number) => void;
   onNavigate: (page: PageId) => void;
-  onSwitchToTechnical: () => void;
-  onTogglePreview: () => void;
+  onOpenLog: () => void;
+  onKeepAwakeChange: (on: boolean) => void;
+  onFinishActionChange: (action: FinishAction) => void;
 }
 
 
@@ -65,7 +68,7 @@ export function NowPlayingPage({
   runningIds,
   pausedByUser,
   starting,
-  previewMode,
+  finishAction,
   selectedAppId,
   onSelectGame,
   onStartOrResume,
@@ -75,15 +78,14 @@ export function NowPlayingPage({
   onRemoveGame,
   onResetGameLimit,
   onNavigate,
-  onSwitchToTechnical,
-  onTogglePreview,
+  onOpenLog,
+  onKeepAwakeChange,
+  onFinishActionChange,
 }: NowPlayingPageProps) {
   const today = todayKey();
   const online = signIn.phase === 'connected';
   const needsAuth = ['qr', 'phone', 'input'].includes(signIn.phase);
   const engineOff = signIn.phase === 'stopped' || signIn.phase === 'failed';
-
-  const activeGames = settings.games.filter((g) => g.enabled && !g.limitReached);
 
   const todayTotalSeconds = Object.values(hours.games).reduce(
     (sum, g) => sum + (g.dailySeconds?.[today] || 0),
@@ -104,15 +106,9 @@ export function NowPlayingPage({
   let statusTone: 'ok' | 'warn' | 'neutral' = 'neutral';
   let heroEyebrow = 'Not connected';
   let heroHeadline = 'Ready when you are';
-  let heroSub =
-    'Connect to Steam to start your games, or preview sample data to look around first.';
+  let heroSub = 'Connect to Steam to start your games.';
 
-  if (previewMode) {
-    statusTone = 'ok';
-    heroEyebrow = `Sample preview · ${activeGames.length} ${activeGames.length === 1 ? 'game' : 'games'} running`;
-    heroHeadline = `${formatHoursShort(todayTotalSeconds)} logged today`;
-    heroSub = 'The hours here are made up, so you can look around safely.';
-  } else if (needsAuth) {
+  if (needsAuth) {
     statusTone = 'warn';
     heroEyebrow = 'Steam needs you';
     heroHeadline =
@@ -185,7 +181,8 @@ export function NowPlayingPage({
     game.enabled &&
     !game.limitReached &&
     !pausedByUser &&
-    (previewMode || (online && runningIds.includes(game.appId)));
+    online &&
+    runningIds.includes(game.appId);
 
   const startLabel = online ? 'Starting…' : 'Connecting…';
 
@@ -233,8 +230,7 @@ export function NowPlayingPage({
         </div>
 
         <div className="hero-actions">
-          {engineOff && !previewMode ? (
-            <>
+          {engineOff ? (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -245,17 +241,9 @@ export function NowPlayingPage({
                 {starting ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
                 {starting ? startLabel : signIn.phase === 'failed' ? 'Try again' : 'Connect & start'}
               </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={onTogglePreview}
-              >
-                Preview sample data
-              </button>
-            </>
           ) : (
             <>
-              {(pausedByUser || runningIds.length === 0) && !(previewMode && !pausedByUser) && (
+              {(pausedByUser || runningIds.length === 0) && (
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -274,14 +262,10 @@ export function NowPlayingPage({
               <button
                 type="button"
                 className="btn btn-danger"
-                onClick={previewMode ? onTogglePreview : onStopEngine}
+                onClick={onStopEngine}
               >
                 <Square size={14} />
-                {previewMode
-                  ? 'Exit preview'
-                  : online
-                    ? 'Disconnect'
-                    : 'Cancel'}
+                {online ? 'Disconnect' : 'Cancel'}
               </button>
             </>
           )}
@@ -476,6 +460,22 @@ export function NowPlayingPage({
         </section>
       )}
 
+      {settings.games.length > 0 && (
+        <PowerBar
+          keepAwake={settings.keepAwake}
+          awakeNow={settings.keepAwake && runningIds.length > 0}
+          finishAction={finishAction}
+          willFinish={
+            settings.stopAllOnAnyLimit
+              ? settings.games.some((g) => g.enabled && !g.limitReached && g.hourLimit)
+              : settings.games.some((g) => g.enabled && !g.limitReached) &&
+                settings.games.every((g) => !g.enabled || g.limitReached || g.hourLimit)
+          }
+          onKeepAwakeChange={onKeepAwakeChange}
+          onFinishActionChange={onFinishActionChange}
+        />
+      )}
+
       {/* Recent Plain-English Activity */}
       <section className="panel">
         <div className="panel-header">
@@ -486,7 +486,7 @@ export function NowPlayingPage({
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            onClick={onSwitchToTechnical}
+            onClick={onOpenLog}
           >
             <Terminal size={14} />
             Open raw log

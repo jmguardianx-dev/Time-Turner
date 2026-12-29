@@ -1,5 +1,6 @@
 import { ExternalLink, Heart, Shield, Code2, Layers } from 'lucide-react';
 import { openExternalLink } from '../lib/bridge';
+import { UpdateCheck } from './UpdateCheck';
 import { version } from '../../package.json';
 import logoUrl from '../assets/logo.png';
 
@@ -63,6 +64,7 @@ export function AboutPage() {
                 View on GitHub
               </button>
             </div>
+            <UpdateCheck current={version} />
           </div>
         </div>
       </section>

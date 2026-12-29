@@ -1,6 +1,6 @@
 [package]
 name = "time-turner"
-version = "2.2.0"
+version = "2.3.0"
 description = "Windows app that runs ArchiSteamFarm, with game search, hours and hour limits"
 authors = ["jmguardianx-dev"]
 license = "Apache-2.0"

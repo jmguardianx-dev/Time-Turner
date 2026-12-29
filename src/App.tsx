@@ -1,8 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Power,
-  Terminal,
-  Eye,
   CheckCircle2,
   AlertTriangle,
   XCircle,
@@ -12,12 +10,12 @@ import {
   AppSettings,
   AsfBotSnapshot,
   AsfFolderInfo,
+  FinishAction,
   HoursStore,
   PageId,
 } from './types';
 import {
   buildHoursCsv,
-  buildSamplePreviewData,
   createDefaultSettings,
   createEmptyHoursStore,
   evaluateSchedule,
@@ -41,11 +39,14 @@ import {
   lookupSteamGames,
   notifyUser,
   quitDesktopApp,
+  runFinishAction,
   readAsfLogTail,
   saveHours,
   saveSettings,
   saveTextWithDialog,
   sendAsfStdin,
+  setKeepAwake,
+  showMainWindow,
   startAsf,
   stopAsf,
 } from './lib/bridge';
@@ -62,7 +63,8 @@ import { NowPlayingPage } from './components/NowPlayingPage';
 import { GamesHoursPage } from './components/GamesHoursPage';
 import { RulesSchedulePage } from './components/RulesSchedulePage';
 import { AccountSetupPage } from './components/AccountSetupPage';
-import { TechnicalView } from './components/TechnicalView';
+import { FinishCountdown } from './components/FinishCountdown';
+import { LogPanel, LogTab } from './components/LogPanel';
 import { AboutPage } from './components/AboutPage';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import logoSmallUrl from './assets/logo-128.png';
@@ -81,6 +83,14 @@ interface PlaybackState {
 }
 
 const IDLE_PLAYBACK: PlaybackState = { key: '', phase: 'none', phaseSince: 0 };
+
+const FINISH_SECONDS = 60;
+const FINISH_WARNING: Record<FinishAction, string> = {
+  none: '',
+  quit: 'closing',
+  sleep: 'putting this PC to sleep',
+  shutdown: 'shutting down this PC',
+};
 
 const MINUTE = 60_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -105,7 +115,10 @@ export function App() {
   const [lookingUpNames, setLookingUpNames] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [logsSince, setLogsSince] = useState<Date | null>(null);
-  const [previewMode, setPreviewMode] = useState(false);
+  const [logPanel, setLogPanel] = useState<LogTab | null>(null);
+  /** Chosen for this run of the app only, so an old choice never shuts the PC down weeks later */
+  const [finishAction, setFinishActionState] = useState<FinishAction>('none');
+  const [finishDeadline, setFinishDeadline] = useState<number | null>(null);
   const [selectedAppId, setSelectedAppId] = useState<number | null>(null);
   const [showWizard, setShowWizard] = useState(false);
   const [wizardDismissed, setWizardDismissed] = useState(false);
@@ -113,7 +126,6 @@ export function App() {
   const [splashRemoved, setSplashRemoved] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const backupBeforePreview = useRef<{ settings: AppSettings; hours: HoursStore } | null>(null);
   const contentScrollRef = useRef<HTMLElement | null>(null);
 
   // Mirrors of state for code that runs from timers and must always see the newest value
@@ -122,7 +134,7 @@ export function App() {
   const botRef = useRef(bot);
   const connectedRef = useRef(connected);
   const pausedRef = useRef(pausedByUser);
-  const previewRef = useRef(previewMode);
+  const finishActionRef = useRef<FinishAction>('none');
   const runningIdsRef = useRef<number[]>([]);
   const playbackRef = useRef<PlaybackState>(IDLE_PLAYBACK);
 
@@ -184,7 +196,7 @@ export function App() {
     if (contentScrollRef.current) {
       contentScrollRef.current.scrollTop = 0;
     }
-  }, [page, settings.viewMode]);
+  }, [page]);
 
   const pushToast = useCallback(
     (message: string, level: ToastItem['level'] = 'info') => {
@@ -205,7 +217,7 @@ export function App() {
   }, [setHours]);
 
   const persistHours = useCallback(() => {
-    if (!previewRef.current) saveHours(hoursRef.current).catch(() => {});
+    return saveHours(hoursRef.current).catch(() => {});
   }, []);
 
   /** Calls ArchiSteamFarm and turns every kind of failure into a readable error. */
@@ -232,7 +244,7 @@ export function App() {
   useEffect(() => {
     (async () => {
       const [s, h] = await Promise.all([loadSettings(), loadHours()]);
-      let next: AppSettings = { ...s, theme: 'dark', viewMode: 'simple' };
+      let next: AppSettings = { ...s, theme: 'dark' };
       if (isTauriEnv()) {
         try {
           let loaded = await loadConfigFolder(next.account.asfFolder, next);
@@ -265,11 +277,11 @@ export function App() {
     document.documentElement.setAttribute('data-theme', 'dark');
   }, []);
 
-  // Persist settings when changed (skip during preview mode so sample data never overwrites real data)
+  // Persist settings when changed
   useEffect(() => {
-    if (!hydrated || previewMode) return;
+    if (!hydrated) return;
     saveSettings(settings).catch(() => {});
-  }, [settings, hydrated, previewMode]);
+  }, [settings, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -341,7 +353,7 @@ export function App() {
   const unnamedCount = settings.games.filter(hasPlaceholderName).length;
   const gameIdsKey = settings.games.map((g) => g.appId).join(',');
   useEffect(() => {
-    if (!hydrated || previewMode || !gameIdsKey) return;
+    if (!hydrated || !gameIdsKey) return;
     let cancelled = false;
     const run = async () => {
       const now = Date.now();
@@ -365,7 +377,7 @@ export function App() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [hydrated, previewMode, gameIdsKey, applyGameDetails]);
+  }, [hydrated, gameIdsKey, applyGameDetails]);
 
   /** Asks the signed-in account which of the listed games are in its library. */
   const checkOwnership = useCallback(async () => {
@@ -421,7 +433,7 @@ export function App() {
    */
   const syncPlayback = useCallback(async () => {
     const snap = botRef.current;
-    if (previewRef.current || playbackBusyRef.current || engineBusyRef.current) return;
+    if (playbackBusyRef.current || engineBusyRef.current) return;
 
     if (!connectedRef.current || !snap || !snap.IsConnectedAndLoggedOn || snap.RequiredInput !== 0) {
       playbackRef.current = { ...IDLE_PLAYBACK };
@@ -585,7 +597,7 @@ export function App() {
       engineWantedRef.current = false;
       const tail = await readAsfLogTail(s.account.asfFolder).catch(() => []);
       setLogs(tail);
-      const reason = explainLogs(tail.slice(-25)) || 'ArchiSteamFarm stopped unexpectedly. Technical view shows its log.';
+      const reason = explainLogs(tail.slice(-25)) || 'ArchiSteamFarm stopped unexpectedly. Open the raw log on Now playing to see why.';
       setEngineError(reason);
       logEvent('error', reason);
       if (s.errors.notifyOnError) notifyUser('Time Turner: ArchiSteamFarm stopped', reason);
@@ -700,7 +712,7 @@ export function App() {
   // ── Status check ──────────────────────────────────────────────────────────────────────────────
 
   const refreshLogs = useCallback(async () => {
-    if (previewRef.current || !isTauriEnv()) return;
+    if (!isTauriEnv()) return;
     try {
       if (connectedRef.current) {
         const res = await api<{ Content?: string[] }>('GET', '/Api/NLog/File?count=120');
@@ -723,7 +735,7 @@ export function App() {
     } catch (err) {
       if (err instanceof Error && err.message.includes('control password')) setEngineError(err.message);
     }
-    if (engineBusyRef.current || previewRef.current) return;
+    if (engineBusyRef.current) return;
 
     if (!bots) {
       const running = await isEngineRunning().catch(() => false);
@@ -805,7 +817,7 @@ export function App() {
 
   const settled = connected && Boolean(bot?.IsConnectedAndLoggedOn) && bot?.RequiredInput === 0;
   useEffect(() => {
-    if (!hydrated || !isTauriEnv() || previewMode) return;
+    if (!hydrated || !isTauriEnv()) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     // One check at a time: the next is scheduled only after the previous one finished
@@ -819,7 +831,7 @@ export function App() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [hydrated, previewMode, settled, poll, refreshLogs]);
+  }, [hydrated, settled, poll, refreshLogs]);
 
   // ── Hour counting and limits ──────────────────────────────────────────────────────────────────
 
@@ -838,9 +850,7 @@ export function App() {
 
       const s = settingsRef.current;
       const active = s.games.filter((g) => g.enabled && !g.limitReached);
-      const running = previewRef.current
-        ? pausedRef.current ? [] : active
-        : active.filter((g) => runningIdsRef.current.includes(g.appId));
+      const running = active.filter((g) => runningIdsRef.current.includes(g.appId));
       if (running.length === 0) return;
 
       const today = todayKey();
@@ -883,7 +893,18 @@ export function App() {
       logEvent('warn', msg);
       pushToast(msg, 'warn');
       persistHours();
-      if (s.errors.notifyOnLimitHit && !previewRef.current) notifyUser('Time Turner: Hour limit reached', msg);
+      if (s.errors.notifyOnLimitHit) notifyUser('Time Turner: Hour limit reached', msg);
+
+      // The last game just finished (pausing by hand never counts)
+      const allDone = s.stopAllOnAnyLimit || active.every((g) => hit.has(g.appId));
+      if (allDone && finishActionRef.current !== 'none') {
+        setFinishDeadline(Date.now() + FINISH_SECONDS * 1000);
+        notifyUser(
+          `Time Turner: ${FINISH_WARNING[finishActionRef.current]} in ${FINISH_SECONDS} seconds`,
+          'Your games are done. Open Time Turner to cancel.'
+        );
+        showMainWindow();
+      }
     }, 1000);
 
     return () => clearInterval(tick);
@@ -891,42 +912,45 @@ export function App() {
 
   // ── User actions ──────────────────────────────────────────────────────────────────────────────
 
-  const handleTogglePreview = () => {
-    if (!previewMode) {
-      backupBeforePreview.current = { settings: settingsRef.current, hours: hoursRef.current };
-      persistHours();
-      const sample = buildSamplePreviewData();
-      previewRef.current = true;
-      setPreviewMode(true);
-      setSettings((prev) => ({ ...prev, games: sample.games }));
-      setHours(sample.hours);
-      setBot(sample.bot);
-      setLogs(sample.logs);
-      setPaused(false);
-      pushToast('Showing sample hours. Your own data is left alone.', 'info');
-    } else {
-      if (backupBeforePreview.current) {
-        setSettings(backupBeforePreview.current.settings);
-        setHours(backupBeforePreview.current.hours);
-        backupBeforePreview.current = null;
-      }
-      previewRef.current = false;
-      setPreviewMode(false);
-      setBot(null);
-      setLogs([]);
-      setPaused(settingsRef.current.safety.farmingPausedByDefault);
-      pushToast('Exited sample preview.', 'info');
+  const setFinishAction = useCallback((next: FinishAction) => {
+    finishActionRef.current = next;
+    setFinishActionState(next);
+    setFinishDeadline(null);
+  }, []);
+
+  /** Runs what was chosen under "When every game is done". */
+  const handleFinishNow = useCallback(async () => {
+    const action = finishActionRef.current;
+    setFinishAction('none');
+    if (action === 'none') return;
+    await persistHours();
+    try {
+      await runFinishAction(action);
+    } catch (err) {
+      // A refused shutdown leaves the app open, so let it look after ArchiSteamFarm again
+      engineBusyRef.current = false;
+      engineWantedRef.current = false;
+      const msg = errText(err, 'Windows did not accept that.');
+      logEvent('error', msg);
+      pushToast(msg, 'error');
     }
+  }, [setFinishAction, persistHours, logEvent, pushToast]);
+
+  const handleFinishCancel = () => {
+    setFinishAction('none');
+    logEvent('info', 'Cancelled. This PC stays on.');
   };
+
+  // Only while games really run, so a paused or disconnected app lets the PC sleep as usual
+  const keepAwakeNow = settings.keepAwake && runningIds.length > 0;
+  useEffect(() => {
+    setKeepAwake(keepAwakeNow).catch(() => {});
+  }, [keepAwakeNow]);
 
   const handleStartOrResume = async () => {
     // One press is enough
     if (startingRef.current) return;
     setPaused(false);
-    if (previewMode) {
-      pushToast('Resumed all sample games.', 'success');
-      return;
-    }
     if (!settingsRef.current.linkedAccount && !connectedRef.current && !asfInfo?.botConfigs.length) {
       setShowWizard(true);
       return;
@@ -955,7 +979,7 @@ export function App() {
   const handlePauseAll = async () => {
     setStarting(false);
     setPaused(true);
-    if (!previewMode) await syncPlayback();
+    await syncPlayback();
     persistHours();
     logEvent('info', 'Paused all games.');
     pushToast('All games paused.', 'info');
@@ -1103,7 +1127,7 @@ export function App() {
 
   const handleSaveJson = async () => {
     if (!isTauriEnv()) {
-      pushToast('JSON updated. You can see it in Technical view.', 'success');
+      pushToast('JSON updated.', 'success');
       return;
     }
     try {
@@ -1131,9 +1155,6 @@ export function App() {
   };
 
   const handleSendCommand = async (command: string): Promise<string> => {
-    if (previewMode) {
-      return `[Sample Preview] Simulated response for "${command}": OK`;
-    }
     if (!isTauriEnv() || !connected) {
       return 'ArchiSteamFarm is not running yet. Connect from the Account page.';
     }
@@ -1146,9 +1167,9 @@ export function App() {
 
   const recentLogs = useMemo(() => linesSince(logs, logsSince), [logs, logsSince]);
   const signIn = deriveSignIn({
-    connected: connected || previewMode,
+    connected,
     engineRunning,
-    engineError: previewMode ? '' : engineError,
+    engineError,
     bot,
     waitingForPhone,
     logs: recentLogs,
@@ -1157,7 +1178,8 @@ export function App() {
   const activeCount = settings.games.filter((g) => g.enabled && !g.limitReached).length;
   const gate = evaluateRunGate(settings, hours);
   const accountName =
-    (previewMode ? bot?.Nickname : bot?.Nickname || settings.linkedAccount?.nickname) ||
+    bot?.Nickname ||
+    settings.linkedAccount?.nickname ||
     settings.account.steamLogin ||
     bot?.s_SteamID ||
     'your account';
@@ -1183,16 +1205,14 @@ export function App() {
     }
     const giveUp = setTimeout(() => {
       setStarting(false);
-      pushToast('Nothing is running yet. Technical view shows what ArchiSteamFarm is doing.', 'warn');
+      pushToast('Nothing is running yet. The raw log on Now playing shows what ArchiSteamFarm is doing.', 'warn');
     }, 4 * MINUTE);
     return () => clearTimeout(giveUp);
   }, [starting, gamesRunning, startBlocked, setStarting, logEvent, pushToast]);
 
   const chipTone =
     signIn.phase === 'connected' ? 'ok' : signIn.phase === 'failed' ? 'danger' : signIn.phase === 'stopped' ? '' : 'warn';
-  const chipText = previewMode
-    ? 'Sample preview'
-    : signIn.phase === 'connected'
+  const chipText = signIn.phase === 'connected'
       ? `Connected as ${accountName}`
       : needsAuth
         ? 'Steam needs you'
@@ -1229,10 +1249,7 @@ export function App() {
           <button
             type="button"
             className="brand"
-            onClick={() => {
-              setSettings((p) => ({ ...p, viewMode: 'simple' }));
-              setPage('now');
-            }}
+            onClick={() => setPage('now')}
           >
             <img src={logoSmallUrl} alt="Time Turner" className="brand-logo" />
             <span className="brand-name">Time Turner</span>
@@ -1241,53 +1258,38 @@ export function App() {
           <nav className="top-nav" aria-label="Primary navigation">
             <button
               type="button"
-              className={`top-nav-item ${page === 'now' && settings.viewMode === 'simple' ? 'active' : ''}`}
-              onClick={() => {
-                setSettings((p) => ({ ...p, viewMode: 'simple' }));
-                setPage('now');
-              }}
+              className={`top-nav-item ${page === 'now' ? 'active' : ''}`}
+              onClick={() => setPage('now')}
             >
               Now playing
               {activeCount > 0 && <span className="nav-count">{activeCount}</span>}
             </button>
             <button
               type="button"
-              className={`top-nav-item ${page === 'games' && settings.viewMode === 'simple' ? 'active' : ''}`}
-              onClick={() => {
-                setSettings((p) => ({ ...p, viewMode: 'simple' }));
-                setPage('games');
-              }}
+              className={`top-nav-item ${page === 'games' ? 'active' : ''}`}
+              onClick={() => setPage('games')}
             >
               Games & hours
             </button>
             <button
               type="button"
-              className={`top-nav-item ${page === 'rules' && settings.viewMode === 'simple' ? 'active' : ''}`}
-              onClick={() => {
-                setSettings((p) => ({ ...p, viewMode: 'simple' }));
-                setPage('rules');
-              }}
+              className={`top-nav-item ${page === 'rules' ? 'active' : ''}`}
+              onClick={() => setPage('rules')}
             >
               Rules & schedule
             </button>
             <button
               type="button"
-              className={`top-nav-item ${page === 'account' && settings.viewMode === 'simple' ? 'active' : ''}`}
-              onClick={() => {
-                setSettings((p) => ({ ...p, viewMode: 'simple' }));
-                setPage('account');
-              }}
+              className={`top-nav-item ${page === 'account' ? 'active' : ''}`}
+              onClick={() => setPage('account')}
             >
               Account
               {needsAuth && <span className="nav-count warn">!</span>}
             </button>
             <button
               type="button"
-              className={`top-nav-item ${page === 'about' && settings.viewMode === 'simple' ? 'active' : ''}`}
-              onClick={() => {
-                setSettings((p) => ({ ...p, viewMode: 'simple' }));
-                setPage('about');
-              }}
+              className={`top-nav-item ${page === 'about' ? 'active' : ''}`}
+              onClick={() => setPage('about')}
             >
               About
             </button>
@@ -1299,10 +1301,7 @@ export function App() {
             type="button"
             className="status-chip"
             title={signIn.phase === 'connected' ? `${chipText}. Open Account` : 'Open Account'}
-            onClick={() => {
-              setSettings((p) => ({ ...p, viewMode: 'simple' }));
-              setPage('account');
-            }}
+            onClick={() => setPage('account')}
           >
             {chipAvatar && <img
                 src={chipAvatar}
@@ -1313,25 +1312,6 @@ export function App() {
             <span className={`status-dot ${chipTone}`} />
             <span className="status-chip-text">{chipText}</span>
           </button>
-
-          <div className="segmented" role="group" aria-label="Switch between simple and technical view">
-            <button
-              type="button"
-              className={settings.viewMode === 'simple' ? 'active brass' : ''}
-              onClick={() => setSettings((p) => ({ ...p, viewMode: 'simple' }))}
-            >
-              <Eye size={13} />
-              Simple
-            </button>
-            <button
-              type="button"
-              className={settings.viewMode === 'technical' ? 'active brass' : ''}
-              onClick={() => setSettings((p) => ({ ...p, viewMode: 'technical' }))}
-            >
-              <Terminal size={13} />
-              Technical
-            </button>
-          </div>
 
           {isTauriEnv() && (
             <button
@@ -1348,15 +1328,7 @@ export function App() {
       </header>
 
       <main ref={contentScrollRef} className="content-scroll">
-        {settings.viewMode === 'technical' ? (
-          <TechnicalView
-            settings={settings}
-            logs={logs}
-            connected={connected}
-            onRefreshLogs={refreshLogs}
-            onSendCommand={handleSendCommand}
-          />
-        ) : page === 'now' ? (
+        {page === 'now' ? (
           <NowPlayingPage
             settings={settings}
             hours={hours}
@@ -1367,7 +1339,7 @@ export function App() {
             runningIds={runningIds}
             pausedByUser={pausedByUser}
             starting={!pausedByUser && starting}
-            previewMode={previewMode}
+            finishAction={finishAction}
             selectedAppId={selectedAppId}
             onSelectGame={setSelectedAppId}
             onStartOrResume={handleStartOrResume}
@@ -1377,8 +1349,9 @@ export function App() {
             onRemoveGame={handleRemoveGame}
             onResetGameLimit={handleResetGameLimit}
             onNavigate={setPage}
-            onSwitchToTechnical={() => setSettings((p) => ({ ...p, viewMode: 'technical' }))}
-            onTogglePreview={handleTogglePreview}
+            onOpenLog={() => setLogPanel('log')}
+            onKeepAwakeChange={(keepAwake) => setSettings((p) => ({ ...p, keepAwake }))}
+            onFinishActionChange={setFinishAction}
           />
         ) : page === 'games' ? (
           <GamesHoursPage
@@ -1420,7 +1393,7 @@ export function App() {
             onSendAuthInput={sendAuthInput}
             onUseCodeInstead={handleUseCodeInstead}
             onNotify={pushToast}
-            onSwitchToTechnical={() => setSettings((p) => ({ ...p, viewMode: 'technical' }))}
+            onOpenAccountFile={() => setLogPanel('account')}
             onOpenWizard={() => setShowWizard(true)}
           />
         ) : (
@@ -1447,11 +1420,32 @@ export function App() {
           onUseCodeInstead={handleUseCodeInstead}
           onNotify={pushToast}
           onClose={(finished, goToPage) => {
-            if (finished) setSettings((prev) => ({ ...prev, onboardingCompleted: true, viewMode: 'simple' }));
+            if (finished) setSettings((prev) => ({ ...prev, onboardingCompleted: true }));
             setWizardDismissed(true);
             setShowWizard(false);
             if (goToPage) setPage(goToPage);
           }}
+        />
+      )}
+
+      {logPanel && (
+        <LogPanel
+          initialTab={logPanel}
+          settings={settings}
+          logs={logs}
+          connected={connected}
+          onRefreshLogs={refreshLogs}
+          onSendCommand={handleSendCommand}
+          onClose={() => setLogPanel(null)}
+        />
+      )}
+
+      {finishDeadline && finishAction !== 'none' && (
+        <FinishCountdown
+          action={finishAction}
+          deadline={finishDeadline}
+          onNow={handleFinishNow}
+          onCancel={handleFinishCancel}
         />
       )}
 

@@ -5,6 +5,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import {
   AppSettings,
   AsfFolderInfo,
+  FinishAction,
   HoursStore,
   SteamSearchItem,
 } from '../types';
@@ -88,8 +89,8 @@ export async function saveHours(hours: HoursStore): Promise<void> {
 
 function mergeWithDefaults(partial: Partial<AppSettings>): AppSettings {
   const d = createDefaultSettings();
-  // Earlier versions could also run games for their trading cards; drop those settings
-  for (const old of ['mode', 'runCardsAndGamesTogether', 'cardsAreOptIn']) {
+  // Settings of features that no longer exist
+  for (const old of ['mode', 'runCardsAndGamesTogether', 'cardsAreOptIn', 'viewMode']) {
     delete (partial as Record<string, unknown>)[old];
   }
   return {
@@ -369,6 +370,23 @@ export async function quitDesktopApp(): Promise<void> {
   if (isTauriEnv()) {
     await invoke('quit_app');
   }
+}
+
+/** Asks Windows not to sleep by itself. The screen may still turn off. */
+export async function setKeepAwake(on: boolean): Promise<void> {
+  if (isTauriEnv()) await invoke('set_keep_awake', { on });
+}
+
+/** Brings the window back from the tray. */
+export async function showMainWindow(): Promise<void> {
+  if (isTauriEnv()) await invoke('show_main_window').catch(() => {});
+}
+
+export async function runFinishAction(action: FinishAction): Promise<void> {
+  if (action === 'none' || !isTauriEnv()) return;
+  if (action === 'quit') await invoke('quit_app');
+  else if (action === 'sleep') await invoke('sleep_pc');
+  else await invoke('shut_down_pc');
 }
 
 export async function listenTrayActions(

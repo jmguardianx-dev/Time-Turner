@@ -2,6 +2,14 @@
 
 Downloads for every version are on the [releases page](https://github.com/jmguardianx-dev/Time-Turner/releases).
 
+## 2.3.0 (29 December 2026)
+
+- New bar under your games on Now playing. "Keep this PC awake" stops Windows from going to sleep while games run.
+- The same bar has "When every game is done": close Time Turner, put the PC to sleep or shut it down after the last game reaches its hour limit. A 60-second countdown lets you cancel, and the choice resets each time you close the app. Pausing games yourself never sets it off.
+- "Check for updates" on the About page.
+- Removed the Technical view. "Open raw log" now opens the log over the page, with your account file and the command box next to it. ASF.json is no longer shown, because Time Turner looks after that file itself. Your Steam password is hidden when the account file is shown or copied.
+- Removed the sample preview.
+
 ## 2.2.0 (23 December 2026)
 
 - Enter the hours Steam shows for a game now and the target you want. Time Turner shows the difference, runs the game for that long and stops it.

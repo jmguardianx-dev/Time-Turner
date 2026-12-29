@@ -2,7 +2,6 @@ import { getHourPlan } from './hourPlan';
 import {
   ActivityEvent,
   AppSettings,
-  AsfBotSnapshot,
   HoursStore,
   ManagedGame,
 } from '../types';
@@ -35,7 +34,7 @@ export function steamHeaderUrl(appId: number): string {
 export function createDefaultSettings(): AppSettings {
   return {
     theme: 'dark',
-    viewMode: 'simple',
+    keepAwake: false,
     onboardingCompleted: false,
     guideVersion: GUIDE_VERSION,
     linkedAccount: null,
@@ -496,129 +495,4 @@ export function makeEvent(
     level,
     message,
   };
-}
-
-/** Optional sample data used ONLY when user clicks "Try sample preview" while offline */
-export function buildSamplePreviewData(): {
-  games: ManagedGame[];
-  hours: HoursStore;
-  bot: AsfBotSnapshot;
-  logs: string[];
-} {
-  const today = todayKey();
-  const games: ManagedGame[] = [
-    {
-      appId: 413150,
-      name: 'Stardew Valley',
-      headerImage: steamHeaderUrl(413150),
-      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/413150/capsule_616x353.jpg',
-      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/413150/library_hero.jpg',
-      enabled: true,
-      hourLimit: 12,
-      startHours: 40,
-      limitReached: false,
-    },
-    {
-      appId: 367520,
-      name: 'Hollow Knight',
-      headerImage: steamHeaderUrl(367520),
-      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/367520/f30cc19e25cce7e46cd7dfe89f3ee7852e634232/capsule_616x353.jpg',
-      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/367520/0daf3933d392d7bb7c5a890917e20c917fcc458e/library_hero.jpg',
-      enabled: true,
-      hourLimit: 8,
-      limitReached: false,
-    },
-    {
-      appId: 1145360,
-      name: 'Hades',
-      headerImage: steamHeaderUrl(1145360),
-      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/capsule_616x353.jpg',
-      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1145360/library_hero.jpg',
-      enabled: true,
-      hourLimit: 10,
-      limitReached: false,
-    },
-    {
-      appId: 620,
-      name: 'Portal 2',
-      headerImage: steamHeaderUrl(620),
-      artImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/02b755eb0cf5f41c1838a99c9a353ebce32a88cd/capsule_616x353.jpg',
-      heroImage: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/a58588d857b8683f8065e55f97ab82ad8a945c51/library_hero.jpg',
-      enabled: false,
-      hourLimit: 4,
-      limitReached: true,
-      limitReachedAt: new Date(Date.now() - 3600_000 * 3).toISOString(),
-    },
-  ];
-
-  const hours: HoursStore = {
-    lastResetDate: today,
-    games: {
-      '413150': {
-        appId: 413150,
-        name: 'Stardew Valley',
-        headerImage: steamHeaderUrl(413150),
-        sessionSeconds: 4920,
-        dailySeconds: { [today]: 11520 },
-        totalSeconds: 30600,
-        lastRunAt: new Date().toISOString(),
-      },
-      '367520': {
-        appId: 367520,
-        name: 'Hollow Knight',
-        headerImage: steamHeaderUrl(367520),
-        sessionSeconds: 4920,
-        dailySeconds: { [today]: 8100 },
-        totalSeconds: 22800,
-        lastRunAt: new Date().toISOString(),
-      },
-      '1145360': {
-        appId: 1145360,
-        name: 'Hades',
-        headerImage: steamHeaderUrl(1145360),
-        sessionSeconds: 3180,
-        dailySeconds: { [today]: 6480 },
-        totalSeconds: 18540,
-        lastRunAt: new Date().toISOString(),
-      },
-      '620': {
-        appId: 620,
-        name: 'Portal 2',
-        headerImage: steamHeaderUrl(620),
-        sessionSeconds: 0,
-        dailySeconds: { [today]: 7200 },
-        totalSeconds: 14400,
-        lastRunAt: new Date(Date.now() - 3600_000 * 3).toISOString(),
-      },
-    },
-    events: [
-      makeEvent('success', 'Running 3 chosen games (Stardew Valley, Hollow Knight, Hades).'),
-      makeEvent('warn', 'Portal 2 reached its 4-hour limit and stopped. Other games keep running.'),
-      makeEvent('info', 'Connected to Steam account via saved login.'),
-    ],
-  };
-
-  const bot: AsfBotSnapshot = {
-    BotName: 'MainAccount',
-    IsConnectedAndLoggedOn: true,
-    KeepRunning: true,
-    Nickname: 'Sample Player',
-    s_SteamID: '76561198000000000',
-    HasMobileAuthenticator: false,
-    RequiredInput: 0,
-    CardsFarmer: {
-      NowFarming: false,
-      Paused: true,
-    },
-  };
-
-  const logs = [
-    '2026-12-22 10:00:01|ArchiSteamFarm-7.0.0.12|INFO|ASF|InitCore() ArchiSteamFarm V7.0.0.12 starting...',
-    '2026-12-22 10:00:02|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|Start() Starting...',
-    '2026-12-22 10:00:04|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|OnLoggedOn() Successfully logged on!',
-    '2026-12-22 10:00:06|ArchiSteamFarm-7.0.0.12|INFO|MainAccount|Idle() Now idling: 413150, 367520, 1145360',
-    '2026-12-22 11:18:22|ArchiSteamFarm-7.0.0.12|WARN|TimeTurner|Portal 2 (620) hit its 4h target limit, removed from active list.',
-  ];
-
-  return { games, hours, bot, logs };
 }
